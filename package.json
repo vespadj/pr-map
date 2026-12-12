@@ -1,0 +1,15 @@
+{
+  "name": "prmap",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local pull-request triage map for GitHub repositories: shared files, line overlap and backports of open PRs.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  }
+}

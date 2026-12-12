@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PRMap — pull-request triage map</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<div class="topbar">
+  <div class="logo"><span class="dot"></span>PRMap</div>
+  <form class="controls" id="form" autocomplete="off">
+    <div class="field">
+      <label for="repo">Repository</label>
+      <input id="repo" name="repo" size="18" value="mixxxdj/mixxx" spellcheck="false">
+    </div>
+    <div class="mode" role="tablist" aria-label="Entry mode">
+      <button type="button" id="btnPr" class="on" role="tab" aria-selected="true">Start from a PR</button>
+      <button type="button" id="btnFile" role="tab" aria-selected="false">Start from a file</button>
+    </div>
+    <div class="field">
+      <label id="inLbl" for="startIn">PR</label>
+      <input id="startIn" name="start" size="24" placeholder="14210" spellcheck="false">
+    </div>
+    <button class="go" id="analyze" type="submit">Analyze</button>
+  </form>
+  <span class="hint" id="hint">Local tool · read-only GitHub API</span>
+</div>
+
+<div class="banners" id="banners" aria-live="polite"></div>
+
+<div class="wrap">
+
+  <aside class="side">
+    <div class="card">
+      <h2>Branch filters</h2>
+      <div class="cardbody">
+        <div class="chiprow" id="branchChips"></div>
+        <div class="chiprow" style="margin-top:10px">
+          <button type="button" class="chip" id="chipDrafts">Exclude drafts</button>
+          <button type="button" class="chip" id="chipOverlap">Overlapping lines only</button>
+        </div>
+        <p class="note" id="branchNote">Branches are read from <b>base.ref</b> of each open PR. Any branch becomes a metro line.</p>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Starting point</h2>
+      <div class="cardbody">
+        <div class="kpi">
+          <div class="box"><div class="num" id="kRel">0</div><div class="lbl">related PRs</div></div>
+          <div class="box"><div class="num" id="kFiles">0</div><div class="lbl">files in view</div></div>
+          <div class="box"><div class="num" id="kHot">0</div><div class="lbl">files with 2+ PRs</div></div>
+          <div class="box"><div class="num" id="kBp">0</div><div class="lbl">backport links</div></div>
+        </div>
+        <p class="note">Overlap is computed at <b>line</b> level in the diff, not just per file. Two PRs touching the same file in different sections do not collide. Hunks up to 3 context lines apart count as touching.</p>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Legend</h2>
+      <div class="cardbody">
+        <ul class="legend" id="branchLegend"></ul>
+        <ul class="legend">
+          <li><span class="node" style="border:2px dashed #d29922;background:#161b27"></span>Draft (dashed ring)</li>
+          <li><span class="node" style="border:2px solid #7d8bb0;background:#232b42"></span>File station</li>
+          <li><svg width="26" height="8" aria-hidden="true"><line x1="0" y1="4" x2="26" y2="4" stroke="#d29922" stroke-width="4"/></svg>Overlapping lines</li>
+          <li><svg width="26" height="8" aria-hidden="true"><line x1="0" y1="4" x2="26" y2="4" stroke="#4a5578" stroke-width="3"/></svg>Touches file (no overlap)</li>
+          <li><svg width="26" height="8" aria-hidden="true"><line x1="0" y1="4" x2="26" y2="4" stroke="#a78bfa" stroke-width="3" stroke-dasharray="7 5"/></svg>Backport / cherry-pick (best effort)</li>
+        </ul>
+        <p class="note">Hover a node to dim everything outside its neighborhood. Click a PR stop to jump to its table row. Click a table row to open the PR on GitHub.</p>
+      </div>
+    </div>
+  </aside>
+
+  <main>
+    <div class="card" style="margin-bottom:14px">
+      <h2 id="graphTitle">Metro map</h2>
+      <div class="statusline" id="graphStatus"></div>
+      <div class="stage" id="stage">
+        <svg id="graph" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 320" style="width:100%;height:auto;display:block"></svg>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:14px">
+      <h2>PR overview — suggested work order</h2>
+      <div class="tablewrap">
+        <table id="tblPr">
+          <thead><tr>
+            <th>PR</th><th>Title</th><th>Target</th><th>Author</th><th>Status</th>
+            <th>Overlap</th><th>Relation</th><th>Suggested action</th>
+          </tr></thead>
+          <tbody id="prBody"><tr><td colspan="8" class="emptyrow">No analysis yet.</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Touched files — who changes what, and where</h2>
+      <div class="tablewrap">
+        <table id="tblFile">
+          <thead><tr><th>File</th><th>Active PRs</th><th>Lines touched</th><th>Branches involved</th><th>Conflict risk</th></tr></thead>
+          <tbody id="fileBody"><tr><td colspan="5" class="emptyrow">No analysis yet.</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script src="/shared/overlap.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

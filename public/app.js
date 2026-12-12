@@ -1,0 +1,1084 @@
+'use strict';
+
+/*
+ * PRMap front end.
+ *
+ * Reads one analysis from the server and draws the metro map, the PR table
+ * and the file table from it. All overlap math comes from /shared/overlap.js,
+ * which is the same file the server and the unit tests use.
+ */
+(function () {
+  const O = window.PROverlap;
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+
+  const COLOR_PRESET = {
+    main: '#6d4aff',
+    master: '#6d4aff',
+    trunk: '#6d4aff',
+    '2.6': '#2f81f7',
+    '2.5': '#2ea043'
+  };
+  // Stable palette for any other branch: the same name always gets the same colour.
+  const PALETTE = ['#6d4aff', '#2f81f7', '#2ea043', '#db61a2', '#e3b341', '#1f9ea8', '#a371f7', '#f0883e', '#58a6ff', '#ff7b72'];
+
+  const MAX_GRAPH_FILES = 30;
+  const MAX_GRAPH_PRS = 30;
+  const OVERLAP_CONTEXT = 3;
+
+  const RAIL_TOP = 110;
+  const RAIL_GAP = 150;
+  const PR_STEP = 132;
+  const STOP_X0 = 275;
+  const FILE_STEP = 150;
+
+  const el = {
+    form: document.getElementById('form'),
+    repo: document.getElementById('repo'),
+    start: document.getElementById('startIn'),
+    inLabel: document.getElementById('inLbl'),
+    btnPr: document.getElementById('btnPr'),
+    btnFile: document.getElementById('btnFile'),
+    analyze: document.getElementById('analyze'),
+    hint: document.getElementById('hint'),
+    banners: document.getElementById('banners'),
+    branchChips: document.getElementById('branchChips'),
+    branchLegend: document.getElementById('branchLegend'),
+    chipDrafts: document.getElementById('chipDrafts'),
+    chipOverlap: document.getElementById('chipOverlap'),
+    kRel: document.getElementById('kRel'),
+    kFiles: document.getElementById('kFiles'),
+    kHot: document.getElementById('kHot'),
+    kBp: document.getElementById('kBp'),
+    graphTitle: document.getElementById('graphTitle'),
+    graphStatus: document.getElementById('graphStatus'),
+    stage: document.getElementById('stage'),
+    graph: document.getElementById('graph'),
+    prBody: document.getElementById('prBody'),
+    fileBody: document.getElementById('fileBody')
+  };
+
+  const state = {
+    meta: null,
+    mode: 'pr',
+    data: null,
+    branches: [],
+    excludeDrafts: false,
+    onlyOverlapping: false,
+    busy: false,
+    hover: null
+  };
+
+  // ------------------------------------------------------------------ utils
+
+  function colorFor(branch) {
+    if (COLOR_PRESET[branch]) return COLOR_PRESET[branch];
+    let hash = 0;
+    for (let i = 0; i < branch.length; i += 1) hash = (hash * 31 + branch.charCodeAt(i)) >>> 0;
+    return PALETTE[hash % PALETTE.length];
+  }
+
+  function hexAlpha(hex, alpha) {
+    const value = hex.replace('#', '');
+    const r = Number.parseInt(value.slice(0, 2), 16);
+    const g = Number.parseInt(value.slice(2, 4), 16);
+    const b = Number.parseInt(value.slice(4, 6), 16);
+    return `rgba(${r},${g},${b},${alpha})`;
+  }
+
+  function truncate(text, max) {
+    const value = String(text || '');
+    if (value.length <= max) return value;
+    return `${value.slice(0, max - 1)}…`;
+  }
+
+  function basename(path) {
+    const parts = String(path || '').split('/');
+    return parts[parts.length - 1] || path;
+  }
+
+  function formatRanges(ranges, max) {
+    const limit = max || 2;
+    if (!ranges || ranges.length === 0) return 'no line data';
+    const parts = ranges.slice(0, limit).map((range) => (range[0] === range[1] ? `L${range[0]}` : `L${range[0]}-${range[1]}`));
+    if (ranges.length > limit) parts.push(`+${ranges.length - limit}`);
+    return parts.join(', ');
+  }
+
+  function svgEl(tag, attrs, text) {
+    const node = document.createElementNS(SVG_NS, tag);
+    if (attrs) {
+      for (const key of Object.keys(attrs)) {
+        if (attrs[key] === undefined || attrs[key] === null) continue;
+        node.setAttribute(key, attrs[key]);
+      }
+    }
+    if (text !== undefined && text !== null) node.textContent = text;
+    return node;
+  }
+
+  function clear(node) {
+    while (node.firstChild) node.removeChild(node.firstChild);
+  }
+
+  function badge(text, color) {
+    const span = document.createElement('span');
+    span.className = 'badge';
+    span.textContent = text;
+    if (color) {
+      span.style.background = hexAlpha(color, 0.2);
+      span.style.color = color;
+    }
+    return span;
+  }
+
+  function cell(...children) {
+    const td = document.createElement('td');
+    for (const child of children) {
+      if (child === null || child === undefined) continue;
+      td.appendChild(typeof child === 'string' ? document.createTextNode(child) : child);
+    }
+    return td;
+  }
+
+  // ----------------------------------------------------------------- banners
+
+  function hideBanners() {
+    clear(el.banners);
+  }
+
+  function showBanner(level, message, hint) {
+    const div = document.createElement('div');
+    div.className = `banner ${level}`;
+    const text = document.createElement('span');
+    text.textContent = message;
+    div.appendChild(text);
+    if (hint) {
+      const small = document.createElement('div');
+      small.style.marginTop = '4px';
+      small.textContent = hint;
+      div.appendChild(small);
+    }
+    el.banners.appendChild(div);
+  }
+
+  function showError(err) {
+    const message = err && err.message ? err.message : 'The analysis failed.';
+    const hint = err && err.hint ? err.hint : '';
+    showBanner('err', message, hint);
+    setStatus(message, false);
+    if (state.meta && state.meta.tokenSet === false && err && err.kind === 'rate-limit') {
+      showBanner('warn', 'This tool works without a token, but only for 60 GitHub requests per hour.',
+        'Add GITHUB_TOKEN to the .env file in the project folder and restart the server.');
+    }
+  }
+
+  function setStatus(text, busy) {
+    el.graphStatus.textContent = text || '';
+    el.graphStatus.classList.toggle('busy', Boolean(busy));
+  }
+
+  // ------------------------------------------------------------------- boot
+
+  function setMode(mode) {
+    state.mode = mode;
+    const isPr = mode === 'pr';
+    el.btnPr.classList.toggle('on', isPr);
+    el.btnFile.classList.toggle('on', !isPr);
+    el.btnPr.setAttribute('aria-selected', String(isPr));
+    el.btnFile.setAttribute('aria-selected', String(!isPr));
+    el.inLabel.textContent = isPr ? 'PR' : 'File path';
+    el.start.placeholder = isPr ? '14210' : 'src/engine/bpm/bpmtap.cpp';
+    el.start.size = isPr ? 8 : 26;
+    if (!el.start.value.trim()) el.start.value = isPr ? '' : '';
+  }
+
+  async function boot() {
+    setMode('pr');
+    el.chipDrafts.classList.toggle('on', state.excludeDrafts);
+    el.chipOverlap.classList.toggle('on', state.onlyOverlapping);
+
+    el.btnPr.addEventListener('click', () => setMode('pr'));
+    el.btnFile.addEventListener('click', () => setMode('file'));
+    el.form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      runAnalysis();
+    });
+    el.chipDrafts.addEventListener('click', () => {
+      state.excludeDrafts = !state.excludeDrafts;
+      el.chipDrafts.classList.toggle('on', state.excludeDrafts);
+      render();
+    });
+    el.chipOverlap.addEventListener('click', () => {
+      state.onlyOverlapping = !state.onlyOverlapping;
+      el.chipOverlap.classList.toggle('on', state.onlyOverlapping);
+      render();
+    });
+
+    try {
+      const response = await fetch('/api/meta');
+      state.meta = await response.json();
+    } catch (err) {
+      state.meta = { defaultRepo: 'mixxxdj/mixxx', tokenSet: false };
+      showBanner('err', 'Cannot reach the PRMap server.', 'Start it with "npm start" and reload this page.');
+    }
+
+    if (state.meta.defaultRepo) el.repo.value = state.meta.defaultRepo;
+    if (state.meta.tokenSet) {
+      el.hint.textContent = 'GitHub token loaded · reads only public data';
+    } else {
+      el.hint.textContent = 'No token · anonymous limit 60 requests/hour';
+      showBanner('warn',
+        'No GITHUB_TOKEN set. Anonymous GitHub access allows 60 requests per hour, so a scan of a busy repository may stop early.',
+        'Create a personal access token with the "public_repo" scope, put GITHUB_TOKEN=... in the .env file next to server.js, then restart the server.');
+    }
+
+    render();
+  }
+
+  // --------------------------------------------------------------- fetch run
+
+  async function runAnalysis() {
+    if (state.busy) return;
+    const repo = el.repo.value.trim();
+    const query = el.start.value.trim();
+    if (!repo) {
+      showBanner('err', 'Enter a repository as owner/name, for example mixxxdj/mixxx.');
+      return;
+    }
+    if (!query) {
+      showBanner('err', state.mode === 'pr' ? 'Enter a pull request number, for example 14210.' : 'Enter a file path, for example src/engine/bpm/bpmtap.cpp.');
+      return;
+    }
+
+    hideBanners();
+    state.busy = true;
+    el.analyze.disabled = true;
+    setStatus('Starting the scan…', true);
+
+    const url = `/api/analyze?repo=${encodeURIComponent(repo)}&mode=${state.mode}&q=${encodeURIComponent(query)}&stream=1`;
+
+    try {
+      const response = await fetch(url, { headers: { Accept: 'application/x-ndjson, application/json' } });
+      const type = response.headers.get('content-type') || '';
+
+      if (!type.includes('ndjson')) {
+        const body = await response.json();
+        if (body.error) throw body.error;
+        acceptResult(body);
+        return;
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let gotResult = false;
+
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let newline = buffer.indexOf('\n');
+        while (newline >= 0) {
+          const line = buffer.slice(0, newline).trim();
+          buffer = buffer.slice(newline + 1);
+          if (line) {
+            const event = JSON.parse(line);
+            if (event.type === 'progress') {
+              if (event.phase === 'scan') {
+                setStatus(`Scanning open pull requests… ${event.done || 0}/${event.total || 0}`, true);
+              } else {
+                setStatus(event.message || 'Working…', true);
+              }
+            } else if (event.type === 'result') {
+              gotResult = true;
+              acceptResult(event.data);
+            } else if (event.type === 'error') {
+              throw event.error;
+            }
+          }
+          newline = buffer.indexOf('\n');
+        }
+      }
+      if (!gotResult) throw { message: 'The scan ended without a result. Check the server output.' };
+    } catch (err) {
+      showError(err);
+    } finally {
+      state.busy = false;
+      el.analyze.disabled = false;
+    }
+  }
+
+  function acceptResult(data) {
+    state.data = data;
+    state.branches = (data.branches || []).map((name) => ({ name, color: colorFor(name), enabled: true }));
+    renderChips();
+    renderLegend();
+
+    hideBanners();
+    if (!data.notice && state.meta && state.meta.tokenSet === false) {
+      showBanner('warn',
+        'No GITHUB_TOKEN set. Anonymous GitHub access allows 60 requests per hour, so results can be incomplete.',
+        'Create a personal access token with the "public_repo" scope, put GITHUB_TOKEN=... in .env, then restart the server.');
+    }
+    if (data.notice) {
+      showBanner('err', data.notice.message, data.notice.hint);
+    } else if (data.rateLimit && typeof data.rateLimit.remaining === 'number' && data.rateLimit.remaining < 100) {
+      showBanner('warn', `Only ${data.rateLimit.remaining} GitHub API requests left in this hour.`,
+        data.rateLimit.reset ? `The quota resets at ${new Date(data.rateLimit.reset * 1000).toLocaleTimeString()}.` : '');
+    }
+
+    if (el.hint && data.rateLimit && typeof data.rateLimit.remaining === 'number') {
+      const tokenPart = data.rateLimit.authenticated ? 'token' : 'anonymous';
+      el.hint.textContent = `GitHub API (${tokenPart}) · ${data.rateLimit.remaining}/${data.rateLimit.limit || '?'} requests left`;
+    }
+
+    state.statusText = buildStatusLine(data);
+    render();
+  }
+
+  function buildStatusLine(data) {
+    const parts = [];
+    const what = data.mode === 'file' ? 'touch this file' : 'touch the same files';
+    parts.push(`${data.stats.matched} of ${data.stats.openPulls} open PRs ${what}`);
+    if (data.stats.failed > 0) parts.push(`${data.stats.failed} could not be read`);
+    if (data.warnings && data.warnings.length) parts.push(...data.warnings);
+    return parts.join(' · ');
+  }
+
+  // -------------------------------------------------------------- visibility
+
+  function branchEnabled(name) {
+    const entry = state.branches.find((branch) => branch.name === name);
+    return !entry || entry.enabled;
+  }
+
+  function visiblePrs() {
+    if (!state.data) return [];
+    let list = state.data.prs.filter(
+      (pr) => branchEnabled(pr.baseRef) && !(state.excludeDrafts && pr.isDraft)
+    );
+    if (state.onlyOverlapping) {
+      const info = analyzeOverlaps(list);
+      list = list.filter((pr) => {
+        const partners = info.partners.get(pr.number);
+        if (!partners) return false;
+        for (const partner of partners.values()) if (partner.hotFiles.size > 0) return true;
+        return false;
+      });
+    }
+    return list;
+  }
+
+  /** Pairwise overlap of the visible PRs, per file and per PR. */
+  function analyzeOverlaps(prs) {
+    const result = O.computeOverlaps(prs, OVERLAP_CONTEXT);
+    const hotPrFile = new Set();
+    for (const [prNumber, partners] of result.byPr) {
+      for (const partner of partners.values()) {
+        for (const filename of partner.hotFiles) hotPrFile.add(`${prNumber}|${filename}`);
+      }
+    }
+    return {
+      byFile: result.byFile,
+      partners: result.byPr,
+      filePairs: result.filePairs,
+      hotPrFile
+    };
+  }
+
+  // ------------------------------------------------------------------- chips
+
+  function renderChips() {
+    clear(el.branchChips);
+    if (state.branches.length === 0) {
+      const empty = document.createElement('span');
+      empty.className = 'muted';
+      empty.textContent = 'No branches in view.';
+      el.branchChips.appendChild(empty);
+      return;
+    }
+    for (const branch of state.branches) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = `chip ${branch.enabled ? 'on' : 'off'}`;
+      const swatch = document.createElement('span');
+      swatch.className = 'swatch';
+      swatch.style.background = branch.color;
+      chip.appendChild(swatch);
+      chip.appendChild(document.createTextNode(branch.name));
+      chip.addEventListener('click', () => {
+        branch.enabled = !branch.enabled;
+        renderChips();
+        render();
+      });
+      el.branchChips.appendChild(chip);
+    }
+  }
+
+  function renderLegend() {
+    clear(el.branchLegend);
+    for (const branch of state.branches) {
+      const item = document.createElement('li');
+      const dot = document.createElement('span');
+      dot.className = 'node';
+      dot.style.background = branch.color;
+      const text = document.createElement('span');
+      const strong = document.createElement('b');
+      strong.textContent = ` ${branch.name} `;
+      text.appendChild(document.createTextNode('PR line —'));
+      text.appendChild(strong);
+      item.appendChild(dot);
+      item.appendChild(text);
+      el.branchLegend.appendChild(item);
+    }
+  }
+
+  // ------------------------------------------------------------------- graph
+
+  function clearGraph() {
+    clear(el.graph);
+    const empty = el.stage.querySelector('.graphempty');
+    if (empty) empty.remove();
+    el.graph.classList.remove('hidden');
+  }
+
+  function graphMessage(title, text) {
+    clearGraph();
+    el.graph.classList.add('hidden');
+    const box = document.createElement('div');
+    box.className = 'graphempty';
+    const heading = document.createElement('b');
+    heading.textContent = title;
+    box.appendChild(heading);
+    box.appendChild(document.createTextNode(text || ''));
+    el.stage.appendChild(box);
+  }
+
+  function render() {
+    if (!state.data) {
+      el.graphTitle.textContent = 'Metro map';
+      renderChips();
+      renderLegend();
+      graphMessage('No analysis yet', 'Enter a repository and a pull request number, then press Analyze. Use "Start from a file" to look up open PRs by path.');
+      clear(el.prBody);
+      const prRow = document.createElement('tr');
+      const prCell = document.createElement('td');
+      prCell.colSpan = 8;
+      prCell.className = 'emptyrow';
+      prCell.textContent = 'No analysis yet.';
+      prRow.appendChild(prCell);
+      el.prBody.appendChild(prRow);
+      clear(el.fileBody);
+      const fileRow = document.createElement('tr');
+      const fileCell = document.createElement('td');
+      fileCell.colSpan = 5;
+      fileCell.className = 'emptyrow';
+      fileCell.textContent = 'No analysis yet.';
+      fileRow.appendChild(fileCell);
+      el.fileBody.appendChild(fileRow);
+      el.kRel.textContent = '0';
+      el.kFiles.textContent = '0';
+      el.kHot.textContent = '0';
+      el.kBp.textContent = '0';
+      setStatus('', false);
+      return;
+    }
+
+    setStatus(state.statusText || '', false);
+
+    const visible = visiblePrs();
+    const info = analyzeOverlaps(visible);
+    renderGraph(visible, info);
+    renderPrTable(visible, info);
+    renderFileTable(visible, info);
+    renderKpis(visible, info);
+  }
+
+  function renderGraph(visible, info) {
+    clearGraph();
+    const data = state.data;
+
+    if (data.mode === 'pr' && data.start && data.start.number) {
+      el.graphTitle.textContent = `Metro map — neighborhood of #${data.start.number} “${truncate(data.start.title, 80)}” (targeting ${data.start.baseRef})`;
+    } else if (data.start && data.start.path) {
+      el.graphTitle.textContent = `Metro map — open PRs touching ${data.start.path}`;
+    } else {
+      el.graphTitle.textContent = 'Metro map';
+    }
+
+    if (visible.length === 0) {
+      const why = state.excludeDrafts || state.onlyOverlapping || state.branches.some((b) => !b.enabled)
+        ? 'Every pull request is hidden by the current filters.'
+        : data.mode === 'file'
+          ? 'No open pull request touches this file right now.'
+          : 'This pull request has no related open pull requests.';
+      graphMessage('Nothing to draw', why);
+      return;
+    }
+
+    // Cap what the map draws; the tables always show every visible PR.
+    let graphPrs = visible.slice();
+    if (graphPrs.length > MAX_GRAPH_PRS) {
+      const startPr = graphPrs.find((pr) => pr.isStart);
+      const rest = graphPrs
+        .filter((pr) => !pr.isStart)
+        .sort((a, b) => partnerScore(b, info) - partnerScore(a, info) || a.number - b.number)
+        .slice(0, MAX_GRAPH_PRS - (startPr ? 1 : 0));
+      graphPrs = startPr ? [startPr, ...rest] : rest;
+    }
+
+    const branchNames = state.branches
+      .map((branch) => branch.name)
+      .filter((name) => graphPrs.some((pr) => pr.baseRef === name));
+    if (branchNames.length === 0) {
+      graphMessage('Nothing to draw', 'No branch of the visible pull requests is enabled.');
+      return;
+    }
+
+    // File stations: the files of the visible PRs, hottest first.
+    const fileCounts = new Map();
+    for (const pr of graphPrs) {
+      for (const file of pr.files) {
+        fileCounts.set(file.filename, (fileCounts.get(file.filename) || 0) + 1);
+      }
+    }
+    const allFiles = [...fileCounts.keys()].sort(
+      (a, b) => fileCounts.get(b) - fileCounts.get(a) || a.localeCompare(b)
+    );
+    const files = allFiles.slice(0, MAX_GRAPH_FILES);
+
+    // Rails.
+    const railY = new Map();
+    branchNames.forEach((name, index) => railY.set(name, RAIL_TOP + index * RAIL_GAP));
+
+    // One band of file stations above the first rail and one between every two rails.
+    const rows = branchNames.length + 1;
+    const rowY = [RAIL_TOP - 72];
+    for (let i = 1; i < branchNames.length; i += 1) rowY.push(RAIL_TOP + (i - 0.5) * RAIL_GAP);
+    rowY.push(RAIL_TOP + (branchNames.length - 1) * RAIL_GAP + 125);
+
+    const rowFiles = Array.from({ length: rows }, () => []);
+    files.forEach((filename, index) => rowFiles[index % rows].push(filename));
+    const maxPerRow = Math.max(1, ...rowFiles.map((row) => row.length));
+
+    const groups = new Map(branchNames.map((name) => [name, []]));
+    const orderedPrs = graphPrs
+      .slice()
+      .sort((a, b) => (b.isStart ? 1 : 0) - (a.isStart ? 1 : 0) || a.number - b.number);
+    for (const pr of orderedPrs) {
+      if (!groups.has(pr.baseRef)) groups.set(pr.baseRef, []);
+      groups.get(pr.baseRef).push(pr);
+    }
+    const maxGroup = Math.max(1, ...[...groups.values()].map((group) => group.length));
+
+    const width = Math.max(
+      880,
+      STOP_X0 + Math.max(0, maxGroup - 1) * PR_STEP + 110,
+      210 + Math.max(0, maxPerRow - 1) * FILE_STEP + 130
+    );
+    const height = rowY[rowY.length - 1] + 95;
+
+    el.graph.setAttribute('viewBox', `0 0 ${width} ${height}`);
+    el.graph.setAttribute('style', 'width:100%;height:auto;display:block');
+
+    const linkEls = [];
+    const bpEls = [];
+    const prEls = new Map();
+    const fileEls = new Map();
+
+    // --- rails
+    for (const name of branchNames) {
+      const y = railY.get(name);
+      const color = colorFor(name);
+      const count = groups.get(name) ? groups.get(name).length : 0;
+      const group = svgEl('g', { 'data-rail': name });
+      group.appendChild(svgEl('line', { class: 'rail', x1: 60, y1: y, x2: width - 40, y2: y, stroke: color }));
+      const pillWidth = Math.max(92, name.length * 8 + 58);
+      group.appendChild(svgEl('rect', { x: 60, y: y - 14, width: pillWidth, height: 28, rx: 14, fill: color }));
+      group.appendChild(
+        svgEl('text', {
+          x: 60 + pillWidth / 2, y: y + 4, 'text-anchor': 'middle',
+          'font-size': 12, 'font-weight': 700, fill: '#fff'
+        }, `${name} · ${count}`)
+      );
+      el.graph.appendChild(group);
+    }
+
+    // --- PR stop positions
+    const stopPos = new Map();
+    for (const name of branchNames) {
+      const group = groups.get(name) || [];
+      const span = Math.max(0, group.length - 1) * PR_STEP;
+      const left = Math.max(STOP_X0, STOP_X0 + (Math.max(0, maxGroup - 1) * PR_STEP - span) / 2);
+      group.forEach((pr, index) => {
+        stopPos.set(pr.number, { x: left + index * PR_STEP, y: railY.get(name) });
+      });
+    }
+
+    // --- file station positions
+    const filePos = new Map();
+    rowFiles.forEach((row, rowIndex) => {
+      const span = Math.max(0, row.length - 1) * FILE_STEP;
+      const left = Math.max(210, (width - span) / 2);
+      row.forEach((filename, index) => {
+        filePos.set(filename, { x: left + index * FILE_STEP, y: rowY[rowIndex] });
+      });
+    });
+
+    // --- connectors (below the stations)
+    for (const pr of graphPrs) {
+      const from = stopPos.get(pr.number);
+      if (!from) continue;
+      const color = colorFor(pr.baseRef);
+      for (const file of pr.files) {
+        const to = filePos.get(file.filename);
+        if (!to) continue;
+        const hot = info.hotPrFile.has(`${pr.number}|${file.filename}`);
+        const line = svgEl('line', {
+          x1: from.x, y1: from.y, x2: to.x, y2: to.y,
+          stroke: hot ? '#d29922' : '#4a5578',
+          'stroke-width': hot ? 4 : 3,
+          'stroke-linecap': 'round',
+          'stroke-opacity': pr.isStart ? 0.95 : 0.75,
+          class: 'lk'
+        });
+        el.graph.appendChild(line);
+        linkEls.push({ el: line, pr: pr.number, file: file.filename });
+      }
+      // Small coloured tick so a line keeps its branch colour near the stop.
+      const tick = svgEl('circle', { cx: from.x, cy: from.y, r: 4.5, fill: color });
+      el.graph.appendChild(tick);
+    }
+
+    // --- backport links
+    const backports = data.backports || [];
+    for (const link of backports) {
+      const a = stopPos.get(link.from);
+      const b = stopPos.get(link.to);
+      if (!a || !b) continue;
+      const midX = (a.x + b.x) / 2 + 26;
+      const midY = (a.y + b.y) / 2;
+      const path = svgEl('path', {
+        d: `M${a.x},${a.y} Q${midX},${midY} ${b.x},${b.y}`,
+        class: 'lkbp'
+      });
+      el.graph.appendChild(path);
+      bpEls.push({ el: path, from: link.from, to: link.to });
+    }
+
+    // --- file stations
+    for (const filename of files) {
+      const pos = filePos.get(filename);
+      const prsHere = graphPrs.filter((pr) => pr.files.some((file) => file.filename === filename));
+      const hot = prsHere.length > 1;
+      const radius = hot ? 17 : 13;
+      const group = svgEl('g', { class: 'node', 'data-file': filename });
+      group.appendChild(
+        svgEl('circle', {
+          cx: pos.x, cy: pos.y, r: radius,
+          fill: '#232b42',
+          stroke: hot ? '#e3b341' : '#7d8bb0',
+          'stroke-width': hot ? 2.5 : 2
+        })
+      );
+      const labelAbove = pos.y < RAIL_TOP;
+      const labelY = labelAbove ? pos.y - radius - 9 : pos.y + radius + 16;
+      group.appendChild(
+        svgEl('text', {
+          class: 'lblFile', x: pos.x, y: labelY, 'text-anchor': 'middle'
+        }, truncate(basename(filename), 20))
+      );
+      if (hot) {
+        const entries = info.byFile.get(filename) || [];
+        const merged = O.mergeFileRanges(entries);
+        group.appendChild(
+          svgEl('text', {
+            class: 'lblMuted', x: pos.x, y: labelY + 13, 'text-anchor': 'middle'
+          }, `${prsHere.length} PRs · ${formatRanges(merged, 1)}`)
+        );
+      }
+      const title = svgEl('title');
+      title.textContent = `${filename}\n${prsHere.length} visible PR(s)`;
+      group.appendChild(title);
+      group.addEventListener('pointerenter', () => hoverFile(filename));
+      group.addEventListener('pointerleave', clearHover);
+      group.addEventListener('click', () => focusFileRow(filename));
+      el.graph.appendChild(group);
+      fileEls.set(filename, group);
+    }
+
+    // --- PR stops
+    for (const pr of graphPrs) {
+      const pos = stopPos.get(pr.number);
+      if (!pos) continue;
+      const color = colorFor(pr.baseRef);
+      const radius = pr.isStart ? 26 : 18;
+      const group = svgEl('g', { class: 'node', 'data-pr': pr.number });
+      if (pr.isStart) {
+        group.appendChild(svgEl('circle', { class: 'startring', cx: pos.x, cy: pos.y, r: radius + 6 }));
+      }
+      group.appendChild(svgEl('circle', { cx: pos.x, cy: pos.y, r: radius, fill: color }));
+      if (pr.isDraft) {
+        group.appendChild(svgEl('circle', { class: 'draftring', cx: pos.x, cy: pos.y, r: radius + 6 }));
+      }
+      group.appendChild(
+        svgEl('text', {
+          class: 'lblPR', x: pos.x, y: pos.y + 4, 'text-anchor': 'middle',
+          'font-size': pr.isStart ? 13 : 11
+        }, `#${pr.number}`)
+      );
+      const subtitle = pr.isStart ? `START · ${truncate(pr.title, 22)}` : truncate(pr.title, 16);
+      group.appendChild(
+        svgEl('text', { class: 'lblSub', x: pos.x, y: pos.y + radius + 16, 'text-anchor': 'middle' }, subtitle)
+      );
+      const title = svgEl('title');
+      title.textContent = `#${pr.number} ${pr.title}\nby @${pr.author} → ${pr.baseRef}${pr.isDraft ? ' (draft)' : ''}\n${pr.files.length} file(s) in view`;
+      group.appendChild(title);
+      group.addEventListener('pointerenter', () => hoverPr(pr.number));
+      group.addEventListener('pointerleave', clearHover);
+      group.addEventListener('click', () => focusPrRow(pr.number));
+      el.graph.appendChild(group);
+      prEls.set(pr.number, group);
+    }
+
+    state.hover = { linkEls, bpEls, prEls, fileEls, filePrs: new Map() };
+    for (const pr of graphPrs) {
+      for (const file of pr.files) {
+        if (!filePos.has(file.filename)) continue;
+        if (!state.hover.filePrs.has(file.filename)) state.hover.filePrs.set(file.filename, new Set());
+        state.hover.filePrs.get(file.filename).add(pr.number);
+      }
+    }
+
+    // Tell the user when the map shows fewer stations than the tables.
+    const notes = [];
+    if (allFiles.length > files.length) notes.push(`map shows ${files.length} of ${allFiles.length} files`);
+    if (visible.length > graphPrs.length) notes.push(`map shows ${graphPrs.length} of ${visible.length} PRs`);
+    if (notes.length) {
+      const current = el.graphStatus.textContent;
+      setStatus(`${current}${current ? ' · ' : ''}${notes.join(' · ')}`, false);
+    }
+  }
+
+  function partnerScore(pr, info) {
+    const partners = info.partners.get(pr.number);
+    if (!partners) return 0;
+    let score = 0;
+    for (const partner of partners.values()) score += partner.hotFiles.size * 2 + 1;
+    return score;
+  }
+
+  // -------------------------------------------------------------------- hover
+
+  function allGraphNodes() {
+    if (!state.hover) return [];
+    return [
+      ...state.hover.prEls.values(),
+      ...state.hover.fileEls.values(),
+      ...state.hover.linkEls.map((link) => link.el),
+      ...state.hover.bpEls.map((link) => link.el)
+    ];
+  }
+
+  function hoverPr(number) {
+    if (!state.hover) return;
+    const nodes = allGraphNodes();
+    for (const node of nodes) node.classList.add('dim');
+    const prNode = state.hover.prEls.get(number);
+    if (prNode) prNode.classList.remove('dim');
+    for (const link of state.hover.linkEls) {
+      if (link.pr !== number) continue;
+      link.el.classList.remove('dim');
+      const fileNode = state.hover.fileEls.get(link.file);
+      if (fileNode) fileNode.classList.remove('dim');
+    }
+    for (const link of state.hover.bpEls) {
+      if (link.from === number || link.to === number) link.el.classList.remove('dim');
+    }
+  }
+
+  function hoverFile(filename) {
+    if (!state.hover) return;
+    const nodes = allGraphNodes();
+    for (const node of nodes) node.classList.add('dim');
+    const fileNode = state.hover.fileEls.get(filename);
+    if (fileNode) fileNode.classList.remove('dim');
+    const prs = state.hover.filePrs.get(filename) || new Set();
+    for (const number of prs) {
+      const prNode = state.hover.prEls.get(number);
+      if (prNode) prNode.classList.remove('dim');
+    }
+    for (const link of state.hover.linkEls) {
+      if (link.file === filename) link.el.classList.remove('dim');
+    }
+    for (const link of state.hover.bpEls) {
+      if (prs.has(link.from) && prs.has(link.to)) link.el.classList.remove('dim');
+    }
+  }
+
+  function clearHover() {
+    for (const node of allGraphNodes()) node.classList.remove('dim');
+  }
+
+  // ------------------------------------------------------------------- tables
+
+  function workOrder(prs) {
+    const sources = new Set((state.data.backports || []).map((link) => link.from));
+    const targets = new Set((state.data.backports || []).map((link) => link.to));
+    const rank = (pr) => {
+      if (pr.isDraft) return 3;
+      if (sources.has(pr.number)) return 0;
+      if (targets.has(pr.number)) return 2;
+      return 1;
+    };
+    return prs.slice().sort((a, b) => rank(a) - rank(b) || a.number - b.number);
+  }
+
+  function renderPrTable(visible, info) {
+    clear(el.prBody);
+    if (visible.length === 0) {
+      const row = document.createElement('tr');
+      const td = document.createElement('td');
+      td.colSpan = 8;
+      td.className = 'emptyrow';
+      td.textContent = 'No pull request to show.';
+      row.appendChild(td);
+      el.prBody.appendChild(row);
+      return;
+    }
+
+    const backports = state.data.backports || [];
+    for (const pr of workOrder(visible)) {
+      const row = document.createElement('tr');
+      row.id = `pr-row-${pr.number}`;
+      row.dataset.url = pr.url;
+
+      // PR number + link
+      const prCell = cell();
+      const link = document.createElement('a');
+      link.className = 'prlink mono';
+      link.href = pr.url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = `#${pr.number}`;
+      prCell.appendChild(link);
+      row.appendChild(prCell);
+
+      row.appendChild(cell(pr.isStart ? `${truncate(pr.title, 90)} (start)` : truncate(pr.title, 110)));
+      const target = cell(badge(pr.baseRef, colorFor(pr.baseRef)));
+      row.appendChild(target);
+      row.appendChild(cell(`@${pr.author}`));
+
+      const status = cell();
+      if (pr.isDraft) status.appendChild(badge('Draft', '#d29922'));
+      if (pr.state && pr.state !== 'open') status.appendChild(badge(pr.state, '#8b93a7'));
+      if (!pr.isDraft && pr.state === 'open') status.appendChild(document.createTextNode(pr.isStart ? 'Start · open' : 'Open'));
+      row.appendChild(status);
+
+      // Overlap
+      const partners = info.partners.get(pr.number) || new Map();
+      const hotFiles = new Set();
+      for (const partner of partners.values()) for (const file of partner.hotFiles) hotFiles.add(file);
+      const overlapCell = cell();
+      if (hotFiles.size > 0) {
+        const first = [...hotFiles][0];
+        const file = pr.files.find((item) => item.filename === first);
+        const label = `Overlap · ${basename(first)} ${formatRanges(file ? file.addedLines : [], 1)}${hotFiles.size > 1 ? ` +${hotFiles.size - 1}` : ''}`;
+        const overlapBadge = badge(label, '#d29922');
+        overlapBadge.title = [...hotFiles]
+          .map((filename) => {
+            const entry = pr.files.find((item) => item.filename === filename);
+            return `${filename} ${formatRanges(entry ? entry.addedLines : [], 2)}`;
+          })
+          .join('\n');
+        overlapCell.appendChild(overlapBadge);
+      } else if (partners.size > 0) {
+        overlapCell.appendChild(badge('Same files · no line overlap', '#8b93a7'));
+      } else {
+        overlapCell.appendChild(document.createTextNode('—'));
+      }
+      row.appendChild(overlapCell);
+
+      // Relation
+      const asTarget = backports.find((link) => link.to === pr.number);
+      const asSource = backports.find((link) => link.from === pr.number);
+      const relation = cell();
+      if (asTarget) {
+        relation.appendChild(document.createTextNode(`Backport of #${asTarget.from} → ${pr.baseRef}`));
+        relation.appendChild(document.createElement('br'));
+        const reason = document.createElement('span');
+        reason.className = 'muted';
+        reason.textContent = asTarget.reasons.join('; ');
+        relation.appendChild(reason);
+      } else if (asSource) {
+        relation.appendChild(document.createTextNode(`Source of backport #${asSource.to} → ${asSource.branchTo}`));
+      } else {
+        relation.appendChild(document.createTextNode(visible.length > 1 ? 'Independent' : 'No related PR'));
+      }
+      row.appendChild(relation);
+
+      // Suggested action
+      row.appendChild(cell(actionFor(pr, info, asTarget, asSource)));
+
+      row.addEventListener('click', (event) => {
+        if (event.target.closest('a')) return;
+        window.open(pr.url, '_blank', 'noopener');
+      });
+      row.addEventListener('pointerenter', () => hoverPr(pr.number));
+      row.addEventListener('pointerleave', clearHover);
+
+      el.prBody.appendChild(row);
+    }
+  }
+
+  function actionFor(pr, info, asTarget, asSource) {
+    const action = document.createElement('span');
+    action.className = 'action';
+    const partners = info.partners.get(pr.number) || new Map();
+    let firstHotPartner = null;
+    for (const partner of partners.values()) {
+      if (partner.hotFiles.size > 0) {
+        firstHotPartner = partner;
+        break;
+      }
+    }
+    if (pr.isDraft) {
+      action.classList.add('warn');
+      action.textContent = asTarget ? `Draft backport — send after #${asTarget.from} lands` : 'Draft — wait for the author';
+      return action;
+    }
+    if (asSource) {
+      action.classList.add('ok');
+      action.textContent = `Review first: source of #${asSource.to}`;
+      return action;
+    }
+    if (asTarget) {
+      action.classList.add('warn');
+      action.textContent = `Land #${asTarget.from} first, then rebase`;
+      return action;
+    }
+    if (firstHotPartner) {
+      action.classList.add('warn');
+      action.textContent = `Overlaps #${firstHotPartner.partner} — rebase the later one`;
+      return action;
+    }
+    if (partners.size > 0) {
+      action.textContent = 'Same files, no rebase needed';
+      return action;
+    }
+    action.classList.add('ok');
+    action.textContent = 'No conflicts found';
+    return action;
+  }
+
+  function renderFileTable(visible, info) {
+    clear(el.fileBody);
+    const rows = new Map();
+    for (const [filename, entries] of info.byFile) {
+      const prs = [...new Set(entries.map((entry) => entry.pr))];
+      rows.set(filename, prs);
+    }
+    if (rows.size === 0) {
+      const row = document.createElement('tr');
+      const td = document.createElement('td');
+      td.colSpan = 5;
+      td.className = 'emptyrow';
+      td.textContent = 'No files in view.';
+      row.appendChild(td);
+      el.fileBody.appendChild(row);
+      return;
+    }
+
+    const sorted = [...rows.entries()].sort(
+      (a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0])
+    );
+
+    sorted.forEach(([filename, prs], index) => {
+      const row = document.createElement('tr');
+      row.id = `file-row-${index}`;
+      row.dataset.file = filename;
+      row.appendChild(cell(filename));
+
+      const prCell = cell();
+      const numbers = prs.map((pr) => pr.number).sort((a, b) => a - b);
+      prCell.appendChild(document.createTextNode(numbers.slice(0, 6).map((n) => `#${n}`).join(', ')));
+      if (numbers.length > 6) prCell.appendChild(document.createTextNode(` +${numbers.length - 6}`));
+      row.appendChild(prCell);
+
+      const entries = info.byFile.get(filename) || [];
+      row.appendChild(cell(formatRanges(O.mergeFileRanges(entries), 2)));
+
+      const branchCell = cell();
+      const branches = [...new Set(prs.map((pr) => pr.baseRef))].sort();
+      for (const name of branches) {
+        branchCell.appendChild(badge(name, colorFor(name)));
+        branchCell.appendChild(document.createTextNode(' '));
+      }
+      row.appendChild(branchCell);
+
+      const pairs = info.filePairs.get(filename) || [];
+      const riskCell = cell();
+      if (pairs.length === 0) {
+        riskCell.appendChild(document.createTextNode('—'));
+      } else {
+        const hot = pairs.filter((pair) => pair.intersects).length;
+        const percent = Math.round((hot / pairs.length) * 100);
+        const bar = document.createElement('span');
+        bar.className = 'bar';
+        const fill = document.createElement('i');
+        fill.style.width = `${percent}%`;
+        bar.appendChild(fill);
+        riskCell.appendChild(bar);
+        riskCell.appendChild(document.createTextNode(` ${percent}%`));
+      }
+      row.appendChild(riskCell);
+
+      el.fileBody.appendChild(row);
+    });
+
+    state.fileRows = new Map(sorted.map(([filename], index) => [filename, `file-row-${index}`]));
+  }
+
+  function renderKpis(visible, info) {
+    const startVisible = visible.some((pr) => pr.isStart);
+    el.kRel.textContent = String(Math.max(0, visible.length - (startVisible ? 1 : 0)));
+
+    let files = 0;
+    let hot = 0;
+    for (const [, entries] of info.byFile) {
+      const count = new Set(entries.map((entry) => entry.pr.number)).size;
+      files += 1;
+      if (count >= 2) hot += 1;
+    }
+    el.kFiles.textContent = String(files);
+    el.kHot.textContent = String(hot);
+
+    const visibleNumbers = new Set(visible.map((pr) => pr.number));
+    const links = (state.data.backports || []).filter(
+      (link) => visibleNumbers.has(link.from) && visibleNumbers.has(link.to)
+    );
+    el.kBp.textContent = String(links.length);
+  }
+
+  // --------------------------------------------------------------- row jumps
+
+  function focusPrRow(number) {
+    const row = document.getElementById(`pr-row-${number}`);
+    if (!row) return;
+    row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    row.classList.add('flash');
+    window.setTimeout(() => row.classList.remove('flash'), 1400);
+  }
+
+  function focusFileRow(filename) {
+    const id = state.fileRows ? state.fileRows.get(filename) : null;
+    if (!id) return;
+    const row = document.getElementById(id);
+    if (!row) return;
+    row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    row.classList.add('flash');
+    window.setTimeout(() => row.classList.remove('flash'), 1400);
+  }
+
+  boot();
+})();
