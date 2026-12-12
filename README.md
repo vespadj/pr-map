@@ -74,6 +74,7 @@ keeps the data that it could read.
 | `PORT` | `3000` | HTTP port |
 | `HOST` | `0.0.0.0` | bind address |
 | `GITHUB_API_BASE` | `https://api.github.com` | API address, for GitHub Enterprise or a local test server |
+| `CACHE_TTL_MINUTES` | `20` | minutes that GitHub data stays in memory |
 
 ## Read the page
 
@@ -84,6 +85,11 @@ keeps the data that it could read.
 * **Hunks**: this column counts the `@@ -a,b +c,d @@` blocks of the pull
   request, over all changed files. It shows the size of the diff. A file
   without diff data adds no hunk.
+* **Changes**: this column shows the added lines (`+`), the deleted lines
+  (`-`) and their sum. GitHub reports the numbers for the whole pull request,
+  so files without diff data count too.
+* **Cache** (trash icon, next to **Analyze**): this button empties the
+  in-memory cache. The next scan reads GitHub again.
 * **Overlap**: the amber badge shows a real line overlap. The grey badge shows
   a shared file without a line overlap.
 * **Touched files table**: the PRs of each file, the line ranges, the branches
@@ -125,8 +131,9 @@ keeps the data that it could read.
 
 * The tool scans **1000 open pull requests**. It takes the 1000 most recently
   updated. A larger repository gets a warning.
-* One analysis costs one request for each open PR. A token allows 5000
-  requests per hour. Without a token, a large scan stops early.
+* One analysis costs one request for each open PR, when the cache is cold.
+  A token allows 5000 requests per hour. Without a token, a large scan stops
+  early.
 * The server sends at most **60 related PRs** to the page. The map draws at
   most **30 PRs** and **30 files**. The tables show all visible PRs.
 * GitHub gives no `patch` for binary files and for very large diffs. It caps a
@@ -139,7 +146,9 @@ keeps the data that it could read.
   for the open PR as GitHub reports it.
 * Backport detection is a heuristic. A renamed title without a reference and
   without the same hunks stays hidden.
-* The cache is in memory and expires after 2 minutes. A restart clears it.
+* The cache is in memory and expires after 20 minutes. A restart clears it.
+  The **Cache** button clears it at once. The cache is shared by all scans,
+  so a second scan within 20 minutes costs almost no requests.
 
 ## API
 
@@ -163,6 +172,10 @@ The page uses these routes:
 | `GET /api/analyze?repo=owner/name&mode=pr&q=14210` | one analysis as JSON |
 | `GET /api/analyze?...&stream=1` | the same analysis as NDJSON progress events, then `{type:"result"}` |
 | `GET /api/rate-limit` | the last rate-limit numbers |
+| `POST /api/cache/clear` | empty the in-memory cache |
+
+The only write route is `POST /api/cache/clear`. It changes local memory and
+no GitHub data.
 
 One PR in the result:
 
@@ -177,6 +190,9 @@ One PR in the result:
   "url": "https://github.com/mixxxdj/mixxx/pull/14210",
   "isStart": true,
   "hunks": 3,
+  "additions": 179648,
+  "deletions": 141006,
+  "changedFiles": 42,
   "files": [
     {
       "filename": "src/engine/bpm/bpmtap.cpp",
@@ -206,7 +222,7 @@ and the backport rules. The fixtures use real mixxx data.
 
 ```
 server.js              static server, /api routes, analysis
-lib/github.js          GitHub client, pagination, 2 minute cache
+lib/github.js          GitHub client, pagination, 20 minute cache
 lib/overlap.js         diff parsing and line ranges (no dependencies)
 lib/backports.js       backport rules (no dependencies)
 public/index.html      page

@@ -24,6 +24,10 @@ a{color:#b9a5ff}
 .mode button.on{background:var(--main);color:#fff;font-weight:600}
 .go{background:var(--main);color:#fff;border:none;border-radius:8px;padding:8px 18px;font-weight:700;cursor:pointer}
 .go:disabled{opacity:.55;cursor:progress}
+.cache{display:inline-flex;align-items:center;gap:6px;background:var(--panel2);color:var(--muted);border:1px solid var(--border);border-radius:8px;padding:8px 12px;font-size:12px;cursor:pointer}
+.cache:hover{color:var(--text);border-color:#4a5578}
+.cache:disabled{opacity:.55;cursor:progress}
+.cache svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .hint{color:var(--muted);font-size:12px;margin-left:auto;text-align:right;max-width:340px}
 
 /* ---------- banners ---------- */
@@ -99,16 +103,17 @@ svg text{font-family:inherit}
 
 /* ---------- tables ---------- */
 .tablewrap{overflow-x:auto}
-#tblPr{min-width:1022px;table-layout:fixed}
+#tblPr{min-width:1134px;table-layout:fixed}
 #tblPr th:nth-child(1){width:68px}
 #tblPr th:nth-child(2){width:196px}
 #tblPr th:nth-child(3){width:68px}
 #tblPr th:nth-child(4){width:96px}
 #tblPr th:nth-child(5){width:88px}
 #tblPr th:nth-child(6){width:56px}
-#tblPr th:nth-child(7){width:146px}
+#tblPr th:nth-child(7){width:112px}
 #tblPr th:nth-child(8){width:146px}
-#tblPr th:nth-child(9){width:158px}
+#tblPr th:nth-child(9){width:146px}
+#tblPr th:nth-child(10){width:158px}
 #tblFile{min-width:660px}
 table{width:100%;border-collapse:collapse;font-size:12.5px}
 th{color:var(--muted);text-align:left;font-weight:600;padding:8px 10px;border-bottom:1px solid var(--border);white-space:nowrap}
@@ -125,6 +130,9 @@ tbody tr.dim{opacity:.35}
 .action.ok{color:#7ee2a8;border-color:rgba(46,160,67,.4)}
 .action.warn{color:#e3b341;border-color:rgba(210,153,34,.4)}
 .mono{font-family:ui-monospace,Consolas,monospace;font-size:11.5px}
+.add{color:#3fb950}
+.del{color:#f85149}
+.lines{display:block;color:var(--muted);font-size:11px;margin-top:2px}
 .prlink{color:#fff;text-decoration:none;font-weight:700}
 .prlink:hover{text-decoration:underline}
 .muted{color:var(--muted)}

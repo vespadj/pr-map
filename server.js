@@ -26,13 +26,19 @@ const HOST = process.env.HOST || '0.0.0.0';
 const DEFAULT_REPO = process.env.DEFAULT_REPO || 'mixxxdj/mixxx';
 const GITHUB_TOKEN = process.env.GITHUB_TOKEN || '';
 const GITHUB_API_BASE = process.env.GITHUB_API_BASE || 'https://api.github.com';
+const CACHE_TTL_MINUTES =
+  Number(process.env.CACHE_TTL_MINUTES) > 0 ? Number(process.env.CACHE_TTL_MINUTES) : 20;
 
 const MAX_OPEN_PRS = 1000;       // hard cap from the v1 scope
 const MAX_RELATED_PRS = 60;      // what the page renders at once
 const FILE_FETCH_CONCURRENCY = 8;
 const PATCH_SEND_LIMIT = 4000;   // characters of patch sent to the browser
 
-const client = createClient({ token: GITHUB_TOKEN, baseUrl: GITHUB_API_BASE });
+const client = createClient({
+  token: GITHUB_TOKEN,
+  baseUrl: GITHUB_API_BASE,
+  ttlMs: CACHE_TTL_MINUTES * 60 * 1000
+});
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const SHARED_FILES = new Map([
@@ -156,6 +162,12 @@ function toPrData(pr, keepFiles, isStart) {
   const allFiles = pr.files || [];
   // Size of the whole diff, not only the files that this analysis keeps.
   const hunks = allFiles.reduce((sum, file) => sum + countHunks(file.patch), 0);
+  const additions = Number.isFinite(pr.additions)
+    ? pr.additions
+    : allFiles.reduce((sum, file) => sum + (file.additions || 0), 0);
+  const deletions = Number.isFinite(pr.deletions)
+    ? pr.deletions
+    : allFiles.reduce((sum, file) => sum + (file.deletions || 0), 0);
   const files = allFiles
     .filter((file) => (keepFiles ? keepFiles.has(file.filename) : true))
     .map((file) => {
@@ -177,6 +189,9 @@ function toPrData(pr, keepFiles, isStart) {
     url: pr.url,
     isStart: Boolean(isStart),
     hunks,
+    additions,
+    deletions,
+    changedFiles: Number.isFinite(pr.changedFiles) ? pr.changedFiles : allFiles.length,
     files
   };
 }
@@ -458,6 +473,18 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  // The only write route: empty the in-memory cache. It changes no GitHub data.
+  if (url.pathname === '/api/cache/clear') {
+    if (req.method !== 'POST') {
+      sendJson(res, 405, { error: { kind: 'method', message: 'Use POST to clear the cache.' } });
+      return;
+    }
+    const cleared = client.cacheSize();
+    client.clearCache();
+    sendJson(res, 200, { ok: true, cleared });
+    return;
+  }
+
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     sendJson(res, 405, { error: { kind: 'method', message: 'PRMap is read-only. Only GET is allowed.' } });
     return;
@@ -469,6 +496,7 @@ const server = http.createServer((req, res) => {
       tokenSet: GITHUB_TOKEN !== '',
       apiBase: GITHUB_API_BASE,
       cacheTtlSeconds: Math.round(client.ttlMs / 1000),
+      cacheEntries: client.cacheSize(),
       maxOpenPrs: MAX_OPEN_PRS,
       maxRelatedPrs: MAX_RELATED_PRS,
       rateLimit: client.peekRateLimit()

@@ -24,6 +24,10 @@
       <input id="startIn" name="start" size="24" placeholder="14210" spellcheck="false">
     </div>
     <button class="go" id="analyze" type="submit">Analyze</button>
+    <button class="cache" id="cacheBtn" type="button" title="Clear the local cache">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/></svg>
+      <span>Cache</span>
+    </button>
   </form>
   <span class="hint" id="hint">Local tool · read-only GitHub API</span>
 </div>
@@ -48,6 +52,7 @@
             <p><b>Overlapping lines only</b> hides the PRs that share a file but not a line. A PR stays when at least one other visible PR edits the same region of a file.</p>
             <p>The page reads the added lines from the diff of each PR. Both ranges grow by 3 lines on each side, so two hunks up to 6 lines apart count as one region. Deleted lines get no range, so a PR that only removes lines can miss an overlap.</p>
             <p><b>Hunks</b> counts the <span class="mono">@@ -a,b +c,d @@</span> blocks of a PR. It shows the size of the diff, not the number of files. A file without diff data (binary or very large) adds no hunk.</p>
+            <p><b>Changes</b> shows the added lines, the deleted lines and their sum, over all changed files. GitHub reports these numbers, so they include files without diff data.</p>
             <p>This is an estimate. Only a real merge shows the true conflict.</p>
           </div>
         </details>
@@ -99,9 +104,10 @@
           <thead><tr>
             <th>PR</th><th>Title</th><th>Target</th><th>Author</th><th>Status</th>
             <th title="Total diff hunks (@@ blocks) in all changed files of the PR">Hunks</th>
+            <th title="Added and deleted lines, and their sum, over all changed files of the PR">Changes</th>
             <th>Overlap</th><th>Relation</th><th>Suggested action</th>
           </tr></thead>
-          <tbody id="prBody"><tr><td colspan="9" class="emptyrow">No analysis yet.</td></tr></tbody>
+          <tbody id="prBody"><tr><td colspan="10" class="emptyrow">No analysis yet.</td></tr></tbody>
         </table>
       </div>
     </div>

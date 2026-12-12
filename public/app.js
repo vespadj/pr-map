@@ -39,6 +39,7 @@
     btnPr: document.getElementById('btnPr'),
     btnFile: document.getElementById('btnFile'),
     analyze: document.getElementById('analyze'),
+    cache: document.getElementById('cacheBtn'),
     hint: document.getElementById('hint'),
     banners: document.getElementById('banners'),
     branchChips: document.getElementById('branchChips'),
@@ -83,6 +84,10 @@
     const g = Number.parseInt(value.slice(2, 4), 16);
     const b = Number.parseInt(value.slice(4, 6), 16);
     return `rgba(${r},${g},${b},${alpha})`;
+  }
+
+  function formatCount(value) {
+    return Number(value || 0).toLocaleString();
   }
 
   function truncate(text, max) {
@@ -213,6 +218,7 @@
       el.chipOverlap.classList.toggle('on', state.onlyOverlapping);
       render();
     });
+    el.cache.addEventListener('click', clearCache);
 
     try {
       const response = await fetch('/api/meta');
@@ -221,6 +227,7 @@
       state.meta = { defaultRepo: 'mixxxdj/mixxx', tokenSet: false };
       showBanner('err', 'Cannot reach the PRMap server.', 'Start it with "npm start" and reload this page.');
     }
+    describeCache();
 
     if (state.meta.defaultRepo) el.repo.value = state.meta.defaultRepo;
     if (state.meta.tokenSet) {
@@ -233,6 +240,32 @@
     }
 
     render();
+  }
+
+  async function clearCache() {
+    el.cache.disabled = true;
+    try {
+      const response = await fetch('/api/cache/clear', { method: 'POST' });
+      const body = await response.json();
+      if (!response.ok) throw new Error((body.error && body.error.message) || 'Cannot clear the cache.');
+      if (state.meta) state.meta.cacheEntries = 0;
+      describeCache();
+      const count = Number(body.cleared) || 0;
+      setStatus(`Cache cleared: ${count} page${count === 1 ? '' : 's'} removed. The next scan reads GitHub again.`, false);
+    } catch (err) {
+      showBanner('err', err.message || 'Cannot clear the cache.', 'Check that the PRMap server is running.');
+    } finally {
+      el.cache.disabled = false;
+    }
+  }
+
+  function describeCache() {
+    if (!state.meta) return;
+    const minutes = Math.round((state.meta.cacheTtlSeconds || 0) / 60);
+    const cached = state.meta.cacheEntries;
+    let text = `Clear the cache. GitHub data stays in memory for ${minutes} minute${minutes === 1 ? '' : 's'}.`;
+    if (typeof cached === 'number') text += ` ${cached} page${cached === 1 ? '' : 's'} cached now.`;
+    el.cache.title = text;
   }
 
   // --------------------------------------------------------------- fetch run
@@ -463,7 +496,7 @@
       clear(el.prBody);
       const prRow = document.createElement('tr');
       const prCell = document.createElement('td');
-      prCell.colSpan = 9;
+      prCell.colSpan = 10;
       prCell.className = 'emptyrow';
       prCell.textContent = 'No analysis yet.';
       prRow.appendChild(prCell);
@@ -839,7 +872,7 @@
     if (visible.length === 0) {
       const row = document.createElement('tr');
       const td = document.createElement('td');
-      td.colSpan = 9;
+      td.colSpan = 10;
       td.className = 'emptyrow';
       td.textContent = 'No pull request to show.';
       row.appendChild(td);
@@ -884,6 +917,30 @@
       hunkText.title = `${hunkCount} diff hunk(s) across all changed files`;
       hunksCell.appendChild(hunkText);
       row.appendChild(hunksCell);
+
+      // Changes: added and deleted lines of the whole PR, with their sum.
+      const changesCell = cell();
+      const additions = Number.isFinite(pr.additions) ? pr.additions : null;
+      const deletions = Number.isFinite(pr.deletions) ? pr.deletions : null;
+      if (additions === null && deletions === null) {
+        changesCell.appendChild(document.createTextNode('—'));
+      } else {
+        const addSpan = document.createElement('span');
+        addSpan.className = 'mono add';
+        addSpan.textContent = `+${formatCount(additions || 0)}`;
+        const delSpan = document.createElement('span');
+        delSpan.className = 'mono del';
+        delSpan.textContent = `-${formatCount(deletions || 0)}`;
+        changesCell.appendChild(addSpan);
+        changesCell.appendChild(document.createTextNode(' '));
+        changesCell.appendChild(delSpan);
+        const total = document.createElement('span');
+        total.className = 'lines';
+        total.textContent = `${formatCount((additions || 0) + (deletions || 0))} lines changed`;
+        changesCell.appendChild(total);
+      }
+      changesCell.title = 'Added lines, deleted lines and their sum. GitHub counts all changed files.';
+      row.appendChild(changesCell);
 
       // Overlap
       const partners = info.partners.get(pr.number) || new Map();
