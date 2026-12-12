@@ -14,7 +14,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createClient, GithubError, normalizeRepo, normalizeFilePath } = require('./lib/github.js');
-const { parseAddedLines } = require('./lib/overlap.js');
+const { parseAddedLines, countHunks } = require('./lib/overlap.js');
 const { detectBackports } = require('./lib/backports.js');
 
 // ---------------------------------------------------------------- config
@@ -153,7 +153,10 @@ function compareBranches(a, b) {
 }
 
 function toPrData(pr, keepFiles, isStart) {
-  const files = (pr.files || [])
+  const allFiles = pr.files || [];
+  // Size of the whole diff, not only the files that this analysis keeps.
+  const hunks = allFiles.reduce((sum, file) => sum + countHunks(file.patch), 0);
+  const files = allFiles
     .filter((file) => (keepFiles ? keepFiles.has(file.filename) : true))
     .map((file) => {
       const patch = typeof file.patch === 'string' ? file.patch : null;
@@ -173,6 +176,7 @@ function toPrData(pr, keepFiles, isStart) {
     state: pr.state || 'open',
     url: pr.url,
     isStart: Boolean(isStart),
+    hunks,
     files
   };
 }

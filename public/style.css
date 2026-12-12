@@ -86,17 +86,29 @@ svg text{font-family:inherit}
 .graphempty{padding:46px 20px;text-align:center;color:var(--muted);font-size:13px;line-height:1.7}
 .graphempty b{display:block;color:var(--text);font-size:15px;margin-bottom:6px}
 
+/* ---------- info details ---------- */
+.info{margin-top:12px;border-top:1px solid var(--border);padding-top:9px}
+.info summary{cursor:pointer;color:var(--muted);font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;list-style:none}
+.info summary::-webkit-details-marker{display:none}
+.info summary::before{content:"▸";display:inline-block;margin-right:6px}
+.info[open] summary::before{content:"▾"}
+.info summary:hover{color:var(--text)}
+.infobody{padding-top:6px}
+.infobody p{margin:0 0 8px;font-size:11.5px;line-height:1.65;color:var(--muted)}
+.infobody b{color:var(--text)}
+
 /* ---------- tables ---------- */
 .tablewrap{overflow-x:auto}
-#tblPr{min-width:970px;table-layout:fixed}
+#tblPr{min-width:1022px;table-layout:fixed}
 #tblPr th:nth-child(1){width:68px}
-#tblPr th:nth-child(2){width:200px}
+#tblPr th:nth-child(2){width:196px}
 #tblPr th:nth-child(3){width:68px}
 #tblPr th:nth-child(4){width:96px}
 #tblPr th:nth-child(5){width:88px}
-#tblPr th:nth-child(6){width:146px}
+#tblPr th:nth-child(6){width:56px}
 #tblPr th:nth-child(7){width:146px}
-#tblPr th:nth-child(8){width:158px}
+#tblPr th:nth-child(8){width:146px}
+#tblPr th:nth-child(9){width:158px}
 #tblFile{min-width:660px}
 table{width:100%;border-collapse:collapse;font-size:12.5px}
 th{color:var(--muted);text-align:left;font-weight:600;padding:8px 10px;border-bottom:1px solid var(--border);white-space:nowrap}

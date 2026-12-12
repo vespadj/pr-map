@@ -1,206 +1,170 @@
 # PRMap
 
-PRMap is a local web tool for GitHub pull-request triage. It answers two
-questions that the GitHub web interface cannot answer:
+![PRMap page with sample data](docs/screenshot.png)
 
-1. **Which other open pull requests touch the same files as this PR, and do
-   they edit the same lines?**
-2. **Is this PR a backport of another PR, and which one should land first?**
+*The page with sample data.*
 
-The tool draws the result as a metro map: every target branch is a line,
-every pull request is a stop on its branch line, and every touched file is a
-station between the lines. File stations and PR stops are connected, and a
-connector turns amber when the line ranges really overlap.
+PRMap is a local web tool for GitHub pull requests. It shows the open pull
+requests of one repository as a metro map, and it answers two questions that
+the GitHub web page cannot answer:
 
-The default repository is `mixxxdj/mixxx`. It keeps three active branches
-(`2.5` stable, `2.6` beta, `main` alpha), so one fix often exists as three
-separate pull requests that reviewers cannot compare today. Any other public
-repository works too: the branch list comes from the `base.ref` of the open
-pull requests, so no configuration is needed.
+1. Which other open pull requests change the same files, and do they change
+   the same lines?
+2. Which pull request is a backport of another one?
 
-This is version 1: local, single user, read-only.
+Each target branch is a line. Each pull request is a stop on its line. Each
+changed file is a station between the lines. A connector turns amber when two
+pull requests change the same lines.
 
----
+The default repository is `mixxxdj/mixxx`. It has three active branches
+(`main`, `2.6`, `2.5`), so one fix often exists as three pull requests. The
+tool reads the branch list from the `base.ref` field of the open pull requests.
+It works with any public repository.
 
-## What it does
+This is version 1. The tool runs on one machine, for one user, and it is
+read-only.
 
-* **Start from a PR** — reads the PR, then every other open PR in the
-  repository, and keeps the ones that touch at least one of its files.
-* **Start from a file** — lists every open PR that touches a given path.
-* **Line-level overlap** — added line ranges are parsed from the diff patch.
-  Two PRs on the same file with disjoint hunks are joined by a plain grey
-  connector; PRs editing the same region (or regions less than 3 context
-  lines apart) get the amber "hot" connector and a conflict-risk percentage.
-* **Branch lines** — each `base.ref` becomes a metro line with a stable
-  colour. The known branches of the default repository keep the colours of
-  the design mockup (`main` violet, `2.6` blue, `2.5` green).
-* **Drafts** — draft PRs get a dashed amber ring and can be hidden with one
-  click.
-* **Backports** — dashed violet links between detected backport pairs, with
-  the reasons shown in the PR table.
-* **Hover** — hovering a stop or a station dims everything outside its
-  neighbourhood.
-* **Tables** — a PR table in suggested work order and a file table with the
-  merged line ranges, the branches involved and a conflict-risk bar.
-* **Caching** — API responses are cached in memory for 2 minutes, so opening
-  the same analysis twice does not spend the rate limit again.
+## Requirements
 
-## Why it is needed
+Node.js 18 or newer. There are no other dependencies and no build step.
 
-GitHub has no native way to find the pull requests that modify a file, and no
-way to see collisions between open PRs before they collide at merge time.
-Reviewing in the wrong order means reviewing a diff that will be rewritten by
-the next merge. PRMap shows the order and the collisions before the work
-starts.
+## Run the tool
 
----
+1. Run `npm install`. This step is optional, because there are no
+   dependencies.
+2. Run `npm start`, or `node server.js`.
+3. Open <http://localhost:3000>.
+4. Keep the repository field as `mixxxdj/mixxx`, or type another `owner/name`.
+5. Select **Start from a PR** and type a pull request number. Or select
+   **Start from a file** and type a path such as `src/engine/bpm/bpmtap.cpp`.
+6. Press **Analyze**.
 
-## Run it
-
-Requirements: Node.js 18 or newer. No other dependency, no build step.
-
-```bash
-npm install          # optional: there are no dependencies
-npm start            # or: node server.js
-```
-
-Open <http://localhost:3000>.
-
-1. Keep the repository field as `mixxxdj/mixxx`, or type another `owner/name`.
-2. Choose **Start from a PR**, type a pull request number, press **Analyze**.
-3. Or choose **Start from a file**, type a path such as
-   `src/engine/bpm/bpmtap.cpp`, press **Analyze**.
-
-`HOST` and `PORT` change the bind address (default `0.0.0.0:3000`). Use
+`HOST` and `PORT` set the bind address. The default is `0.0.0.0:3000`. Use
 `HOST=127.0.0.1` to keep the tool private to the machine.
 
-### GitHub token
+## Set a GitHub token
 
-Without a token, GitHub allows **60 requests per hour** per IP address. One
-analysis of a busy repository needs one request per open PR, so the anonymous
-quota runs out quickly. The page then shows a banner with this instruction
-instead of a blank screen, and keeps whatever it could read.
+GitHub gives 60 requests per hour for one IP address without a token. One
+analysis uses one request for each open PR. The anonymous limit is not enough
+for a large repository.
 
-To use a token:
-
-1. Create a personal access token. A classic token with the `public_repo`
-   scope is enough (a fine-grained token with read access to public
-   repositories also works). No write permission is needed.
+1. Create a personal access token with the `public_repo` scope. The token
+   needs read access only.
 2. Copy `.env.example` to `.env` and set the value:
 
    ```
    GITHUB_TOKEN=ghp_...
    ```
 
-3. Restart `npm start`.
+3. Restart the server.
 
-The token stays on your machine, is sent only to the GitHub API, and is never
-written to the log or to the page. `.env` is in `.gitignore`.
+The token stays on your machine. The server sends it only to the GitHub API,
+and it never writes the token to the page or to the log. `.env` is in
+`.gitignore`.
 
-### Other settings (`.env` or environment)
+Without a token, the page shows a banner that asks for `GITHUB_TOKEN`. It
+keeps the data that it could read.
 
-| Variable | Default | Meaning |
+## Settings
+
+| Variable | Default | Use |
 | --- | --- | --- |
 | `GITHUB_TOKEN` | empty | GitHub personal access token |
-| `DEFAULT_REPO` | `mixxxdj/mixxx` | repository shown when the page opens |
+| `DEFAULT_REPO` | `mixxxdj/mixxx` | repository at page start |
 | `PORT` | `3000` | HTTP port |
 | `HOST` | `0.0.0.0` | bind address |
-| `GITHUB_API_BASE` | `https://api.github.com` | API address, for GitHub Enterprise or a local mock |
+| `GITHUB_API_BASE` | `https://api.github.com` | API address, for GitHub Enterprise or a local test server |
 
----
+## Read the page
 
-## GitHub API endpoints used
+* **Metro map**: the lines, the PR stops and the file stations. Hover a node to
+  dim the rest. Click a PR stop to jump to its table row.
+* **PR table**: one row for each pull request, in the suggested work order.
+  Click a row to open the real pull request on github.com.
+* **Hunks**: this column counts the `@@ -a,b +c,d @@` blocks of the pull
+  request, over all changed files. It shows the size of the diff. A file
+  without diff data adds no hunk.
+* **Overlap**: the amber badge shows a real line overlap. The grey badge shows
+  a shared file without a line overlap.
+* **Touched files table**: the PRs of each file, the line ranges, the branches
+  and a conflict-risk bar.
+* **Filters**: the branch chips, **Exclude drafts** and **Overlapping lines
+  only**. The filters change the map, the tables and the four counters
+  together.
+* **How line overlap works**: open this panel in the sidebar to read the rules
+  of the filters in short form.
 
-All requests are read-only `GET` requests to REST API v3, made by the server.
+## How the tool computes the result
 
-| Endpoint | Why |
+1. **Added lines.** The tool reads each unified diff. A hunk header
+   `@@ -a,b +c,d @@` sets the new-file line counter. A `+` line gets a range.
+   A `-` line does not move the counter. A context line moves it. Neighbouring
+   `+` lines become one range `[start, end]`.
+2. **Overlap.** Both ranges grow by 3 lines on each side, and then the tool
+   compares them. Two hunks up to 6 lines apart count as touching, because
+   reviewers and git see one region.
+3. **Hot files.** A PR-to-file connector is amber when the ranges of that PR
+   cross the ranges of at least one other visible PR on the same file.
+   A shared file alone stays grey.
+4. **Backports.** The tool scores three signals. The two target branches must
+   be different.
+   * A `(#1234)` or `#1234` reference in the title or the body: 60 points.
+   * The same diff fingerprint on one shared file: 50 points. The fingerprint
+     ignores line numbers and spaces.
+   * A similar title: up to 50 points. The tool removes backport words, branch
+     names and references before the comparison.
+
+   A pair needs 50 points and one strong signal, or a title similarity of 0.6.
+   An explicit reference sets the direction. Without a reference, the newer
+   branch is the source: `main`, then the highest version, then the lowest PR
+   number. Two backports of the same third PR are siblings, not a pair.
+5. **Work order.** The table shows backport sources first, then independent
+   PRs, then backport targets, then drafts. The action column gives the reason.
+
+## Limits
+
+* The tool scans **1000 open pull requests**. It takes the 1000 most recently
+  updated. A larger repository gets a warning.
+* One analysis costs one request for each open PR. A token allows 5000
+  requests per hour. Without a token, a large scan stops early.
+* The server sends at most **60 related PRs** to the page. The map draws at
+  most **30 PRs** and **30 files**. The tables show all visible PRs.
+* GitHub gives no `patch` for binary files and for very large diffs. It caps a
+  diff at 3000 files. These files count as changed, but they have no line
+  ranges, so they never show a line overlap. The page marks them `no line
+  data`.
+* The tool compares open PRs only. A merged or closed PR can be the starting
+  point, but it never appears as a related PR.
+* GitHub shows the diff against the merge base. The line numbers are correct
+  for the open PR as GitHub reports it.
+* Backport detection is a heuristic. A renamed title without a reference and
+  without the same hunks stays hidden.
+* The cache is in memory and expires after 2 minutes. A restart clears it.
+
+## API
+
+All requests are read-only `GET` requests to REST API v3. The server makes
+them.
+
+| Endpoint | Use |
 | --- | --- |
-| `GET /repos/{owner}/{repo}/pulls?state=open` | list open PRs (number, title, author, `base.ref`, `draft`, body) |
-| `GET /repos/{owner}/{repo}/pulls/{number}` | one PR, used when the starting PR is not in the open list |
-| `GET /repos/{owner}/{repo}/pulls/{number}/files` | changed files with the unified diff `patch` |
+| `GET /repos/{owner}/{repo}/pulls?state=open` | open PRs: number, title, author, `base.ref`, `draft`, body |
+| `GET /repos/{owner}/{repo}/pulls/{number}` | one PR, when the start PR is not in the open list |
+| `GET /repos/{owner}/{repo}/pulls/{number}/files` | changed files with the `patch` |
 
-Pagination is handled with the `Link` header. Pull requests are read 100 per
-page, files 100 per page.
+The server reads the `Link` header for pagination. It reads 100 PRs per page
+and 100 files per page.
 
-## How the map is computed
-
-1. **Added lines.** `lib/overlap.js` walks each unified diff: a hunk header
-   `@@ -a,b +c,d @@` sets the new-file line counter, `+` lines are recorded,
-   `-` lines do not move the counter and context lines do. Neighbouring added
-   lines are merged into one inclusive range `[start, end]`.
-2. **Overlap.** Both PRs' ranges are widened by 3 context lines, then
-   compared. Two hunks that are up to 6 lines apart therefore count as
-   touching, which matches how git and reviewers see one region.
-3. **Hotness.** A PR-to-file connector is amber when that PR's ranges
-   intersect the ranges of at least one other visible PR on the same file.
-   File-level sharing alone stays grey.
-4. **Backports** (`lib/backports.js`) are best effort and need *different*
-   target branches. Three signals are scored:
-   * a `(#1234)` or `#1234` reference in the title or body — 60 points,
-   * an identical diff fingerprint on at least one shared file — 50 points,
-     where the fingerprint ignores hunk line numbers and whitespace,
-   * normalized title similarity (backport wording, branch names and
-     references removed) — up to 50 points.
-
-   A pair needs 50 points and at least one strong signal, or a title
-   similarity of 0.6. The direction comes from the explicit reference;
-   otherwise the newer branch line is the source (`main` > highest version >
-   lowest PR number). Two backports of the same third PR are treated as
-   siblings, not as a pair.
-5. **Work order.** Backport sources come first, then independent PRs, then
-   backport targets, then drafts. The suggested action column explains why.
-
-## Limits of version 1.1
-
-* **1000 open PRs** are scanned per analysis (the 1000 most recently updated).
-  A larger repository gets a warning; the map and tables say so.
-* One analysis costs one request per open PR. With a token (5000 requests per
-  hour) a large scan is fine; without one it will stop early.
-* At most **60 related PRs** are sent to the page and at most **30 PRs and 30
-  files** are drawn on the map. The tables always show every visible PR, and
-  the map title says when it shows fewer.
-* GitHub omits `patch` for binary files and for very large diffs, and caps a
-  PR diff at 3000 files. Such files still count as "touched" but have no line
-  ranges, so they never produce a line-level overlap. The UI shows
-  `no line data` for them.
-* Only open PRs are compared. A merged or closed PR can be the starting
-  point, but it is never listed as a related PR.
-* The diff shown by GitHub applies to the merge base, not to the tip of the
-  target branch, so line numbers are exact for the open PR as GitHub reports
-  it.
-* Backport detection is a heuristic. A rename of the title with no reference
-  and no identical hunk will not be found.
-* The cache lives in memory and is lost on restart. There is no database and
-  no save file.
-
-## Project layout
-
-```
-server.js              static server + /api/* proxy and analysis
-lib/github.js          GitHub REST client, pagination, 2 minute TTL cache
-lib/overlap.js         diff parsing and line-range intersection (pure)
-lib/backports.js       backport heuristics (pure)
-public/index.html      page shell
-public/style.css       metro-map styling
-public/app.js          fetch, layout and rendering
-test/overlap.test.js   node:test unit tests for overlap
-test/backports.test.js node:test unit tests for backports
-```
-
-`lib/overlap.js` is a plain UMD module: `require` in Node, and served as
-`/shared/overlap.js` to the page, so the browser and the tests share one
-implementation.
-
-### API routes
+The page uses these routes:
 
 | Route | Result |
 | --- | --- |
-| `GET /api/meta` | default repository, whether a token is set, cache TTL, limits |
+| `GET /api/meta` | default repository, token state, cache TTL, limits |
 | `GET /api/analyze?repo=owner/name&mode=pr&q=14210` | one analysis as JSON |
 | `GET /api/analyze?...&stream=1` | the same analysis as NDJSON progress events, then `{type:"result"}` |
-| `GET /api/rate-limit` | last seen GitHub rate-limit numbers |
+| `GET /api/rate-limit` | the last rate-limit numbers |
 
-One PR in the analysis result:
+One PR in the result:
 
 ```json
 {
@@ -212,6 +176,7 @@ One PR in the analysis result:
   "state": "open",
   "url": "https://github.com/mixxxdj/mixxx/pull/14210",
   "isStart": true,
+  "hunks": 3,
   "files": [
     {
       "filename": "src/engine/bpm/bpmtap.cpp",
@@ -223,9 +188,8 @@ One PR in the analysis result:
 }
 ```
 
-`patch` is cut at 4000 characters on the way to the browser to keep the
-response small. `addedLines` is always computed from the full patch on the
-server.
+The server cuts `patch` at 4000 characters before it sends the patch to the
+browser. It always counts `addedLines` and `hunks` on the full patch.
 
 ## Tests
 
@@ -233,33 +197,32 @@ server.
 npm test       # or: node --test
 ```
 
-The tests cover diff parsing, range merging, the 3-context-line rule,
-intersecting and disjoint hunks, pair detection across files, title
-normalization, reference extraction, diff fingerprints, branch ordering and
-the backport rules with realistic mixxx fixtures. They need no network.
+The tests need no network. They cover the diff parsing, the range merging, the
+3-context-line rule, the intersecting and disjoint hunks, the file pairs, the
+title normalization, the references, the diff fingerprints, the branch order
+and the backport rules. The fixtures use real mixxx data.
 
-## Definition of done for this version
+## Project layout
 
-1. `npm install && npm start` serves the app on <http://localhost:3000> with
-   no configuration except an optional `.env`.
-2. "Start from a PR" with `mixxxdj/mixxx` and a real open PR draws the metro
-   map with that PR, its files and every open PR that shares those files,
-   with real numbers, titles, authors and branches.
-3. "Start from a file" lists every open PR that touches the path.
-4. Disjoint hunks get a grey connector, intersecting hunks get the amber one.
-5. Branch filters, "Exclude drafts" and "Overlapping lines only" update the
-   map, both tables and the four counters with the same rules.
-6. Clicking a PR stop scrolls to and highlights its table row; clicking a
-   table row opens the real `github.com` PR URL in a new tab.
-7. Backport links are drawn as dashed violet arcs, and hovering a node dims
-   everything outside its neighbourhood.
-8. Anonymous rate-limit exhaustion shows a banner that asks for
-   `GITHUB_TOKEN` and keeps the partial result.
-9. `node --test` passes.
-10. This README documents the tool, the token, the endpoints and the limits.
+```
+server.js              static server, /api routes, analysis
+lib/github.js          GitHub client, pagination, 2 minute cache
+lib/overlap.js         diff parsing and line ranges (no dependencies)
+lib/backports.js       backport rules (no dependencies)
+public/index.html      page
+public/style.css       styles
+public/app.js          fetch, layout, rendering
+test/overlap.test.js   unit tests for overlap
+test/backports.test.js unit tests for backports
+```
 
-## Out of scope for v1
+`lib/overlap.js` is a UMD module. Node loads it with `require`. The server
+serves the same file to the page as `/shared/overlap.js`. The browser and the
+tests thus use one implementation.
 
-No accounts, no OAuth, no database, no deployment configuration, no HTTPS, no
-multi-repository dashboard, no saved analyses, no scheduled scans, and no
-write access to GitHub. The tool never posts a comment or changes a PR.
+## Out of scope
+
+Version 1 has no account, no OAuth, no database, no deployment file, no HTTPS,
+no multi-repository dashboard, no saved analysis, no scheduled scan and no
+write access to GitHub. The tool never posts a comment and never changes a
+pull request.

@@ -463,7 +463,7 @@
       clear(el.prBody);
       const prRow = document.createElement('tr');
       const prCell = document.createElement('td');
-      prCell.colSpan = 8;
+      prCell.colSpan = 9;
       prCell.className = 'emptyrow';
       prCell.textContent = 'No analysis yet.';
       prRow.appendChild(prCell);
@@ -839,7 +839,7 @@
     if (visible.length === 0) {
       const row = document.createElement('tr');
       const td = document.createElement('td');
-      td.colSpan = 8;
+      td.colSpan = 9;
       td.className = 'emptyrow';
       td.textContent = 'No pull request to show.';
       row.appendChild(td);
@@ -874,6 +874,16 @@
       if (pr.state && pr.state !== 'open') status.appendChild(badge(pr.state, '#8b93a7'));
       if (!pr.isDraft && pr.state === 'open') status.appendChild(document.createTextNode(pr.isStart ? 'Start · open' : 'Open'));
       row.appendChild(status);
+
+      // Hunks: size of the diff, one count for each `@@` block of every file.
+      const hunksCell = cell();
+      const hunkCount = Number.isFinite(pr.hunks) ? pr.hunks : 0;
+      const hunkText = document.createElement('span');
+      hunkText.className = hunkCount > 0 ? 'mono' : 'mono muted';
+      hunkText.textContent = String(hunkCount);
+      hunkText.title = `${hunkCount} diff hunk(s) across all changed files`;
+      hunksCell.appendChild(hunkText);
+      row.appendChild(hunksCell);
 
       // Overlap
       const partners = info.partners.get(pr.number) || new Map();
