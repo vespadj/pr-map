@@ -27,7 +27,7 @@ const DEFAULT_REPO = process.env.DEFAULT_REPO || 'mixxxdj/mixxx';
 const GITHUB_TOKEN = process.env.GITHUB_TOKEN || '';
 const GITHUB_API_BASE = process.env.GITHUB_API_BASE || 'https://api.github.com';
 
-const MAX_OPEN_PRS = 300;        // hard cap from the v1 scope
+const MAX_OPEN_PRS = 1000;       // hard cap from the v1 scope
 const MAX_RELATED_PRS = 60;      // what the page renders at once
 const FILE_FETCH_CONCURRENCY = 8;
 const PATCH_SEND_LIMIT = 4000;   // characters of patch sent to the browser

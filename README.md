@@ -150,9 +150,9 @@ page, files 100 per page.
 5. **Work order.** Backport sources come first, then independent PRs, then
    backport targets, then drafts. The suggested action column explains why.
 
-## Limits of version 1
+## Limits of version 1.1
 
-* **300 open PRs** are scanned per analysis (the 300 most recently updated).
+* **1000 open PRs** are scanned per analysis (the 1000 most recently updated).
   A larger repository gets a warning; the map and tables say so.
 * One analysis costs one request per open PR. With a token (5000 requests per
   hour) a large scan is fine; without one it will stop early.
