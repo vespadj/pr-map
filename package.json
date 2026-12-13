@@ -1,5 +1,5 @@
 {
-  "name": "prmap",
+  "name": "pr-map",
   "version": "0.1.0",
   "private": true,
   "description": "Local pull-request triage map for GitHub repositories: shared files, line overlap and backports of open PRs.",

@@ -1,4 +1,4 @@
-/* PRMap styles — adapted from the metro-map mockup. */
+/* PR Map styles — adapted from the metro-map mockup. */
 
 :root{
   --bg:#0d1117; --panel:#161b27; --panel2:#1c2333; --border:#28304a;
@@ -14,7 +14,7 @@ a{color:#b9a5ff}
 /* ---------- top bar ---------- */
 .topbar{display:flex;align-items:center;gap:14px;padding:12px 20px;background:var(--panel);border-bottom:1px solid var(--border);flex-wrap:wrap}
 .logo{display:flex;align-items:center;gap:8px;font-weight:700;font-size:17px;color:#fff;white-space:nowrap}
-.logo .dot{width:22px;height:22px;border-radius:6px;background:var(--main)}
+.logo .mark{width:22px;height:22px;flex:none;fill:none;stroke:#b9a5ff;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .controls{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .field{display:flex;align-items:center;gap:6px;background:var(--panel2);border:1px solid var(--border);border-radius:8px;padding:6px 10px}
 .field label{color:var(--muted);font-size:12px;white-space:nowrap}

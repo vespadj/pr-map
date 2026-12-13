@@ -1,7 +1,7 @@
 'use strict';
 
 /*
- * PRMap server: one static file server plus a single read-only GitHub proxy.
+ * PR Map server: one static file server plus a single read-only GitHub proxy.
  *
  *   GET /api/meta      — configuration the UI needs before a scan
  *   GET /api/analyze   — one analysis (JSON, or NDJSON progress with &stream=1)
@@ -503,7 +503,7 @@ const server = http.createServer((req, res) => {
   }
 
   if (req.method !== 'GET' && req.method !== 'HEAD') {
-    sendJson(res, 405, { error: { kind: 'method', message: 'PRMap is read-only. Only GET is allowed.' } });
+    sendJson(res, 405, { error: { kind: 'method', message: 'PR Map is read-only. Only GET is allowed.' } });
     return;
   }
 
@@ -542,7 +542,7 @@ const server = http.createServer((req, res) => {
 
 server.listen(PORT, HOST, () => {
   const shown = HOST === '0.0.0.0' ? 'localhost' : HOST;
-  console.log(`PRMap is running at http://${shown}:${PORT}`);
+  console.log(`PR Map is running at http://${shown}:${PORT}`);
   console.log(`Default repository: ${DEFAULT_REPO}`);
   if (GITHUB_TOKEN) {
     console.log('GitHub token: loaded from environment.');

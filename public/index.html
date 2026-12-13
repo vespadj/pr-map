@@ -3,13 +3,22 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>PRMap — pull-request triage map</title>
+<title>PR Map — pull-request triage map</title>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
 
 <div class="topbar">
-  <div class="logo"><span class="dot"></span>PRMap</div>
+  <div class="logo">
+    <svg class="mark" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M7 8.6v6.8"/>
+      <circle cx="7" cy="5.5" r="2.4"/>
+      <circle cx="7" cy="18.5" r="2.4"/>
+      <path d="M17 8.6v3.6a4 4 0 0 1-4 4h-2.4"/>
+      <circle cx="17" cy="5.5" r="2.4"/>
+    </svg>
+    PR Map
+  </div>
   <form class="controls" id="form" autocomplete="off">
     <div class="field">
       <label for="repo">Repository</label>

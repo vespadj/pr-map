@@ -1,7 +1,7 @@
 'use strict';
 
 /*
- * PRMap front end.
+ * PR Map front end.
  *
  * Reads one analysis from the server and draws the metro map, the PR table
  * and the file table from it. All overlap math comes from /shared/overlap.js,
@@ -263,7 +263,7 @@
       state.meta = await response.json();
     } catch (err) {
       state.meta = { defaultRepo: 'mixxxdj/mixxx', tokenSet: false };
-      showBanner('err', 'Cannot reach the PRMap server.', 'Start it with "npm start" and reload this page.');
+      showBanner('err', 'Cannot reach the PR Map server.', 'Start it with "npm start" and reload this page.');
     }
     describeCache();
 
@@ -292,7 +292,7 @@
       const count = Number(body.cleared) || 0;
       setStatus(`Cache cleared: ${count} page${count === 1 ? '' : 's'} removed. The next scan reads GitHub again.`, false);
     } catch (err) {
-      showBanner('err', err.message || 'Cannot clear the cache.', 'Check that the PRMap server is running.');
+      showBanner('err', err.message || 'Cannot clear the cache.', 'Check that the PR Map server is running.');
     } finally {
       el.cache.disabled = false;
     }

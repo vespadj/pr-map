@@ -1,10 +1,10 @@
-# PRMap
+# PR Map
 
-![PRMap page with sample data](docs/screenshot.png)
+![PR Map page with sample data](docs/screenshot.png)
 
 *The page with sample data.*
 
-PRMap is a local web tool for GitHub pull requests. It shows the open pull
+PR Map is a local web tool for GitHub pull requests. It shows the open pull
 requests of one repository as a metro map, and it answers two questions that
 the GitHub web page cannot answer:
 
