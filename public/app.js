@@ -74,6 +74,31 @@
     hover: null
   };
 
+  const TAG_PICKS_KEY = 'pr-map:tagPicks';
+
+  function loadTagPicks() {
+    try {
+      const raw = window.localStorage.getItem(TAG_PICKS_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      return parsed.filter((pick) =>
+        pick && typeof pick.name === 'string' &&
+        (pick.mode === 'on' || pick.mode === 'neg')
+      );
+    } catch (err) {
+      return [];
+    }
+  }
+
+  function saveTagPicks() {
+    try {
+      window.localStorage.setItem(TAG_PICKS_KEY, JSON.stringify(state.tagPicks));
+    } catch (err) {
+      // Storage may be unavailable; keep going without persistence.
+    }
+  }
+
   // ------------------------------------------------------------------ utils
 
   function colorFor(branch) {
@@ -251,6 +276,7 @@
 
   async function boot() {
     setMode('pr');
+    state.tagPicks = loadTagPicks();
     el.chipDrafts.classList.toggle('on', state.excludeDrafts);
     el.chipOverlap.classList.toggle('on', state.onlyOverlapping);
 
@@ -404,6 +430,7 @@
     state.branches = (data.branches || []).map((name) => ({ name, color: colorFor(name), enabled: true }));
     const names = new Set(tagStats().map(([name]) => name));
     state.tagPicks = state.tagPicks.filter((pick) => names.has(pick.name));
+    saveTagPicks();
     renderChips();
     renderLegend();
     renderTagChips();
@@ -591,6 +618,7 @@
   function setTagMode(name, mode, chipEl) {
     state.tagPicks = state.tagPicks.filter((item) => item.name !== name);
     if (mode) state.tagPicks.push({ name, mode });
+    saveTagPicks();
     if (chipEl) applyChipState(chipEl, name);
     else renderTagChips();
     render();
