@@ -42,6 +42,8 @@
     btnPr: document.getElementById('btnPr'),
     btnFile: document.getElementById('btnFile'),
     analyze: document.getElementById('analyze'),
+    navBack: document.getElementById('navBack'),
+    navForward: document.getElementById('navForward'),
     cache: document.getElementById('cacheBtn'),
     hint: document.getElementById('hint'),
     banners: document.getElementById('banners'),
@@ -71,7 +73,11 @@
     tags: '',
     tagPicks: [],
     busy: false,
-    hover: null
+    hover: null,
+    selectedPr: null,
+    history: [],
+    historyIndex: -1,
+    navigating: false
   };
 
   const TAG_PICKS_KEY = 'pr-map:tagPicks';
@@ -301,6 +307,8 @@
       render();
     });
     el.cache.addEventListener('click', clearCache);
+    if (el.navBack) el.navBack.addEventListener('click', navigateBack);
+    if (el.navForward) el.navForward.addEventListener('click', navigateForward);
 
     try {
       const response = await fetch('/api/meta');
@@ -324,6 +332,7 @@
 
     renderTagChips();
     render();
+    updateNavButtons();
   }
 
   async function clearCache() {
@@ -365,6 +374,20 @@
     if (!query) {
       showBanner('err', state.mode === 'pr' ? 'Enter a pull request number, for example 14210.' : 'Enter a file path, for example src/engine/bpm/bpmtap.cpp.');
       return;
+    }
+
+    const mode = state.mode;
+    // Record this start in the navigation history, unless we are replaying it.
+    if (!state.navigating) {
+      if (state.historyIndex < state.history.length - 1) {
+        state.history = state.history.slice(0, state.historyIndex + 1);
+      }
+      const last = state.history[state.history.length - 1];
+      if (!last || last.repo !== repo || last.mode !== mode || last.query !== query) {
+        state.history.push({ repo, mode, query });
+      }
+      state.historyIndex = state.history.length - 1;
+      updateNavButtons();
     }
 
     hideBanners();
@@ -422,11 +445,15 @@
     } finally {
       state.busy = false;
       el.analyze.disabled = false;
+      state.navigating = false;
     }
   }
 
   function acceptResult(data) {
     state.data = data;
+    if (data && data.start && Number.isFinite(data.start.number)) {
+      state.selectedPr = data.start.number;
+    }
     state.branches = (data.branches || []).map((name) => ({ name, color: colorFor(name), enabled: true }));
     const names = new Set(tagStats().map(([name]) => name));
     state.tagPicks = state.tagPicks.filter((pick) => names.has(pick.name));
@@ -455,6 +482,7 @@
 
     state.statusText = buildStatusLine(data);
     render();
+    updateNavButtons();
   }
 
   function buildStatusLine(data) {
@@ -707,7 +735,7 @@
       clear(el.prBody);
       const prRow = document.createElement('tr');
       const prCell = document.createElement('td');
-      prCell.colSpan = 14;
+      prCell.colSpan = 9;
       prCell.className = 'emptyrow';
       prCell.textContent = 'No analysis yet.';
       prRow.appendChild(prCell);
@@ -980,7 +1008,7 @@
       group.appendChild(title);
       group.addEventListener('pointerenter', () => hoverPr(pr.number));
       group.addEventListener('pointerleave', clearHover);
-      group.addEventListener('click', () => focusPrRow(pr.number));
+      group.addEventListener('click', () => jumpToPr(pr.number));
       el.graph.appendChild(group);
       prEls.set(pr.number, group);
     }
@@ -1083,7 +1111,7 @@
     if (visible.length === 0) {
       const row = document.createElement('tr');
       const td = document.createElement('td');
-      td.colSpan = 14;
+      td.colSpan = 9;
       td.className = 'emptyrow';
       td.textContent = 'No pull request to show.';
       row.appendChild(td);
@@ -1092,30 +1120,68 @@
     }
 
     const backports = state.data.backports || [];
-    for (const pr of workOrder(visible)) {
+    const ordered = workOrder(visible);
+    ordered.forEach((pr, index) => {
       const row = document.createElement('tr');
       row.id = `pr-row-${pr.number}`;
       row.dataset.url = pr.url;
+      if (index === 0) row.classList.add('primary');
+      if (state.selectedPr === pr.number) row.classList.add('selected');
 
-      // PR number + link
+      // PR number + GitHub link icon.
       const prCell = cell();
       const link = document.createElement('a');
       link.className = 'prlink mono';
       link.href = pr.url;
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
+      link.title = 'Open this pull request on GitHub';
       link.textContent = `#${pr.number}`;
+      const icon = document.createElement('span');
+      icon.className = 'ghicon';
+      icon.setAttribute('aria-hidden', 'true');
+      icon.textContent = '↗';
+      link.appendChild(icon);
       prCell.appendChild(link);
       row.appendChild(prCell);
 
-      row.appendChild(cell(pr.isStart ? `${truncate(pr.title, 90)} (start)` : truncate(pr.title, 110)));
-      const target = cell(badge(pr.baseRef, colorFor(pr.baseRef)));
-      row.appendChild(target);
-      row.appendChild(cell(`@${pr.author}`));
+      // Title (with status inline).
+      const titleCell = cell();
+      const titleText = document.createElement('span');
+      titleText.textContent = pr.isStart ? `${truncate(pr.title, 90)} (start)` : truncate(pr.title, 110);
+      titleCell.appendChild(titleText);
+      if (pr.isDraft) {
+        titleCell.appendChild(document.createTextNode(' '));
+        titleCell.appendChild(badge('Draft', '#d29922'));
+      } else if (pr.state && pr.state !== 'open') {
+        titleCell.appendChild(document.createTextNode(' '));
+        titleCell.appendChild(badge(pr.state, '#8b93a7'));
+      }
+      row.appendChild(titleCell);
 
-      // Dates: when the PR started, and the last commit or comment.
-      row.appendChild(cell(dateNode(pr.createdAt)));
-      row.appendChild(cell(dateNode(pr.updatedAt)));
+      // Target branch + author, stacked.
+      const targetCell = cell();
+      targetCell.appendChild(badge(pr.baseRef, colorFor(pr.baseRef)));
+      const author = document.createElement('div');
+      author.className = 'muted';
+      author.style.fontSize = '11px';
+      author.style.marginTop = '3px';
+      author.textContent = `@${pr.author}`;
+      targetCell.appendChild(author);
+      row.appendChild(targetCell);
+
+      // Dates: opened and last activity, stacked.
+      const datesCell = cell();
+      const opened = document.createElement('div');
+      opened.appendChild(document.createTextNode('opened '));
+      opened.appendChild(dateNode(pr.createdAt));
+      datesCell.appendChild(opened);
+      const activity = document.createElement('div');
+      activity.style.marginTop = '3px';
+      activity.appendChild(document.createTextNode('active '));
+      activity.appendChild(dateNode(pr.updatedAt));
+      datesCell.appendChild(activity);
+      row.appendChild(datesCell);
 
       // Comments: conversation plus review, total first.
       const commentsCell = cell();
@@ -1161,32 +1227,22 @@
       }
       row.appendChild(tagsCell);
 
-      const status = cell();
-      if (pr.isDraft) status.appendChild(badge('Draft', '#d29922'));
-      if (pr.state && pr.state !== 'open') status.appendChild(badge(pr.state, '#8b93a7'));
-      if (!pr.isDraft && pr.state === 'open') status.appendChild(document.createTextNode(pr.isStart ? 'Start · open' : 'Open'));
-      row.appendChild(status);
-
-      // Hunks: size of the diff, one count for each `@@` block of every file.
-      const hunksCell = cell();
+      // Changes: hunks count on the first line, lines on the second.
+      const changesCell = cell();
       const hunkCount = Number.isFinite(pr.hunks) ? pr.hunks : 0;
       const hunkText = document.createElement('span');
       hunkText.className = hunkCount > 0 ? 'mono' : 'mono muted';
-      hunkText.textContent = String(hunkCount);
+      hunkText.textContent = `${hunkCount} hunk${hunkCount === 1 ? '' : 's'}`;
       hunkText.title = `${hunkCount} diff hunk(s) across all changed files`;
-      hunksCell.appendChild(hunkText);
-      row.appendChild(hunksCell);
-
-      // Changes: files in view on the first line, the whole PR on the second.
-      const changesCell = cell();
+      changesCell.appendChild(hunkText);
       const fileAdd = (pr.files || []).reduce((sum, file) => sum + (Number(file.additions) || 0), 0);
       const fileDel = (pr.files || []).reduce((sum, file) => sum + (Number(file.deletions) || 0), 0);
       const prAdd = Number.isFinite(pr.additions) ? pr.additions : null;
       const prDel = Number.isFinite(pr.deletions) ? pr.deletions : null;
       if ((pr.files || []).length > 0) {
-        changesCell.appendChild(changeLine(fileAdd, fileDel, 'chg'));
-      } else if (prAdd === null && prDel === null) {
-        changesCell.appendChild(document.createTextNode('—'));
+        const line = changeLine(fileAdd, fileDel, 'chg');
+        line.title = 'Files in view';
+        changesCell.appendChild(line);
       }
       if (prAdd !== null || prDel !== null) {
         const whole = changeLine(prAdd || 0, prDel || 0, 'chg total');
@@ -1196,11 +1252,13 @@
       changesCell.title = 'First line: the files in view. Second line: the whole pull request.';
       row.appendChild(changesCell);
 
-      // Overlap
+      // Relation: overlap + backport links, stacked.
       const partners = info.partners.get(pr.number) || new Map();
       const hotFiles = new Set();
       for (const partner of partners.values()) for (const file of partner.hotFiles) hotFiles.add(file);
-      const overlapCell = cell();
+      const asTarget = backports.find((link) => link.to === pr.number);
+      const asSource = backports.find((link) => link.from === pr.number);
+      const relationCell = cell();
       if (hotFiles.size > 0) {
         const first = [...hotFiles][0];
         const file = pr.files.find((item) => item.filename === first);
@@ -1212,44 +1270,61 @@
             return `${filename} ${formatRanges(entry ? entry.addedLines : [], 2)}`;
           })
           .join('\n');
-        overlapCell.appendChild(overlapBadge);
+        relationCell.appendChild(overlapBadge);
       } else if (partners.size > 0) {
-        overlapCell.appendChild(badge('Same files · no line overlap', '#8b93a7'));
+        relationCell.appendChild(badge('Same files · no line overlap', '#8b93a7'));
       } else {
-        overlapCell.appendChild(document.createTextNode('—'));
+        const none = document.createElement('span');
+        none.className = 'muted';
+        none.textContent = 'No overlap';
+        relationCell.appendChild(none);
       }
-      row.appendChild(overlapCell);
-
-      // Relation
-      const asTarget = backports.find((link) => link.to === pr.number);
-      const asSource = backports.find((link) => link.from === pr.number);
-      const relation = cell();
-      if (asTarget) {
-        relation.appendChild(document.createTextNode(`Backport of #${asTarget.from} → ${pr.baseRef}`));
-        relation.appendChild(document.createElement('br'));
-        const reason = document.createElement('span');
-        reason.className = 'muted';
-        reason.textContent = asTarget.reasons.join('; ');
-        relation.appendChild(reason);
-      } else if (asSource) {
-        relation.appendChild(document.createTextNode(`Source of backport #${asSource.to} → ${asSource.branchTo}`));
-      } else {
-        relation.appendChild(document.createTextNode(visible.length > 1 ? 'Independent' : 'No related PR'));
+      if (asTarget || asSource) {
+        const br = document.createElement('br');
+        relationCell.appendChild(br);
+        if (asTarget) {
+          const text = document.createElement('span');
+          text.textContent = `Backport of #${asTarget.from} → ${pr.baseRef}`;
+          relationCell.appendChild(text);
+          const reason = document.createElement('div');
+          reason.className = 'muted';
+          reason.style.fontSize = '11px';
+          reason.textContent = asTarget.reasons.join('; ');
+          relationCell.appendChild(reason);
+        } else {
+          const text = document.createElement('span');
+          text.textContent = `Source of backport #${asSource.to} → ${asSource.branchTo}`;
+          relationCell.appendChild(text);
+        }
+      } else if (visible.length <= 1) {
+        const note = document.createElement('div');
+        note.className = 'muted';
+        note.style.fontSize = '11px';
+        note.textContent = 'No related PR';
+        relationCell.appendChild(note);
       }
-      row.appendChild(relation);
+      row.appendChild(relationCell);
 
       // Suggested action
       row.appendChild(cell(actionFor(pr, info, asTarget, asSource)));
 
+      // Row click loads this PR number and restarts the analysis, so you can
+      // move from one PR to another. The GitHub link is the ↗ icon next to the number.
       row.addEventListener('click', (event) => {
         if (event.target.closest('a')) return;
-        window.open(pr.url, '_blank', 'noopener');
+        if (state.busy) return;
+        const repo = (state.data && state.data.repo) ? state.data.repo : el.repo.value.trim();
+        jumpToPr(pr.number);
+        el.repo.value = repo;
+        setMode('pr', false);
+        el.start.value = String(pr.number);
+        runAnalysis();
       });
       row.addEventListener('pointerenter', () => hoverPr(pr.number));
       row.addEventListener('pointerleave', clearHover);
 
       el.prBody.appendChild(row);
-    }
+    });
   }
 
   function actionFor(pr, info, asTarget, asSource) {
@@ -1389,6 +1464,65 @@
     row.scrollIntoView({ behavior: 'smooth', block: 'center' });
     row.classList.add('flash');
     window.setTimeout(() => row.classList.remove('flash'), 1400);
+  }
+
+  /** Jump to a pull request inside the app: select it, focus its table row and
+   *  its stop on the metro map, and scroll the map into view. */
+  function jumpToPr(number) {
+    state.selectedPr = number;
+    // Keep the selected highlight in sync across re-renders.
+    for (const row of document.querySelectorAll('#prBody tr.selected')) row.classList.remove('selected');
+    const row = document.getElementById(`pr-row-${number}`);
+    if (row) {
+      row.classList.add('selected');
+      row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      row.classList.add('flash');
+      window.setTimeout(() => row.classList.remove('flash'), 1400);
+    }
+    // Highlight the matching stop on the metro map and bring the map into view.
+    if (state.hover && state.hover.prEls) {
+      for (const node of state.hover.prEls.values()) node.classList.remove('selected');
+      const node = state.hover.prEls.get(number);
+      if (node) {
+        node.classList.add('selected');
+        try { el.stage.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (err) { /* ignore */ }
+      }
+    }
+  }
+
+  /** Move one step back in the navigation history. */
+  function navigateBack() {
+    if (state.busy) return;
+    if (state.historyIndex <= 0) return;
+    state.historyIndex -= 1;
+    const entry = state.history[state.historyIndex];
+    if (!entry) return;
+    state.navigating = true;
+    el.repo.value = entry.repo;
+    setMode(entry.mode, false);
+    el.start.value = entry.query;
+    updateNavButtons();
+    runAnalysis();
+  }
+
+  /** Move one step forward in the navigation history. */
+  function navigateForward() {
+    if (state.busy) return;
+    if (state.historyIndex >= state.history.length - 1) return;
+    state.historyIndex += 1;
+    const entry = state.history[state.historyIndex];
+    if (!entry) return;
+    state.navigating = true;
+    el.repo.value = entry.repo;
+    setMode(entry.mode, false);
+    el.start.value = entry.query;
+    updateNavButtons();
+    runAnalysis();
+  }
+
+  function updateNavButtons() {
+    if (el.navBack) el.navBack.disabled = state.historyIndex <= 0;
+    if (el.navForward) el.navForward.disabled = state.historyIndex >= state.history.length - 1 || state.history.length === 0;
   }
 
   function focusFileRow(filename) {

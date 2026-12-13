@@ -35,6 +35,8 @@
       <input id="startIn" name="start" size="24" placeholder="14210" spellcheck="false">
     </div>
     <button class="go" id="analyze" type="submit">Analyze</button>
+    <button class="nav" id="navBack" type="button" title="Previous PR in history" disabled aria-label="Previous">←</button>
+    <button class="nav" id="navForward" type="button" title="Next PR in history" disabled aria-label="Next">→</button>
     <button class="cache" id="cacheBtn" type="button" title="Clear the local cache">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/></svg>
       <span>Cache</span>
@@ -100,7 +102,7 @@
           <li><svg width="26" height="8" aria-hidden="true"><line x1="0" y1="4" x2="26" y2="4" stroke="#4a5578" stroke-width="3"/></svg>Touches file (no overlap)</li>
           <li><svg width="26" height="8" aria-hidden="true"><line x1="0" y1="4" x2="26" y2="4" stroke="#a78bfa" stroke-width="3" stroke-dasharray="7 5"/></svg>Backport / cherry-pick (best effort)</li>
         </ul>
-        <p class="note">Hover a node to dim everything outside its neighborhood. Click a PR stop to jump to its table row. Click a table row to open the PR on GitHub.</p>
+        <p class="note">Hover a node to dim everything outside its neighborhood. Click a PR stop to highlight it; click a table row to load that PR and re-run the analysis. Use the ← → arrows next to Analyze to move through the visited PRs. Use the ↗ icon to open the PR on GitHub.</p>
       </div>
     </div>
   </aside>
@@ -119,16 +121,16 @@
       <div class="tablewrap">
         <table id="tblPr">
           <thead><tr>
-            <th>PR</th><th>Title</th><th>Target</th><th>Author</th>
-            <th title="Date the pull request was opened">Opened</th>
-            <th title="GitHub updates this date on a new commit, comment or label change">Last activity</th>
+            <th>PR</th><th>Title</th>
+            <th title="Target branch and author">Target / author</th>
+            <th title="When the PR was opened and last updated">Dates</th>
             <th title="Conversation comments plus review comments">Comments</th>
-            <th>Tags</th><th>Status</th>
-            <th title="Total diff hunks (@@ blocks) in all changed files of the PR">Hunks</th>
-            <th title="First line: added and deleted lines of the files in view. Second line: the whole PR">Changes</th>
-            <th>Overlap</th><th>Relation</th><th>Suggested action</th>
+            <th>Tags</th>
+            <th title="First line: files in view. Second line: the whole PR">Changes</th>
+            <th title="Line overlap with other PRs and backport links">Relation</th>
+            <th>Suggested action</th>
           </tr></thead>
-          <tbody id="prBody"><tr><td colspan="14" class="emptyrow">No analysis yet.</td></tr></tbody>
+          <tbody id="prBody"><tr><td colspan="9" class="emptyrow">No analysis yet.</td></tr></tbody>
         </table>
       </div>
     </div>
