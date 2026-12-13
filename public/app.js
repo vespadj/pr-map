@@ -558,22 +558,32 @@
   }
 
   /**
-   * One tap includes a tag and one more tap clears it. Two quick taps deny it.
-   * The chip node stays in place, so a double tap reaches the same element.
+   * One tap includes a tag, a second tap within a short time denies it.
+   * The chip stays in place, so a double tap reaches the same element.
    */
   function bindTagChip(chip, name) {
     let timer = null;
+    let firstMode = null;
     chip.addEventListener('click', () => {
       const pick = state.tagPicks.find((item) => item.name === name);
       if (timer) {
         window.clearTimeout(timer);
         timer = null;
-        setTagMode(name, pick && pick.mode === 'neg' ? null : 'neg', chip);
+        // A double tap denies the tag, unless it was already denied: then it clears.
+        setTagMode(name, firstMode === 'neg' ? null : 'neg', chip);
+        firstMode = null;
         return;
       }
-      setTagMode(name, pick ? null : 'on', chip);
+      firstMode = pick ? pick.mode : null;
+      // A single tap toggles the tag on and off.
+      if (pick && (pick.mode === 'on' || pick.mode === 'neg')) {
+        setTagMode(name, null, chip);
+      } else {
+        setTagMode(name, 'on', chip);
+      }
       timer = window.setTimeout(() => {
         timer = null;
+        firstMode = null;
       }, 260);
     });
   }

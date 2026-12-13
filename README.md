@@ -94,6 +94,9 @@ keeps the data that it could read.
   lines (`-`) of the files in view. The second line shows the same numbers for
   the whole pull request. GitHub reports the numbers, so files without diff
   data count too.
+* **Opened / Last activity / Comments / Tags**: the PR table also shows when
+  each PR was opened, when it last changed (commit, comment or label), the
+  number of conversation plus review comments, and up to three of its tags.
 * **Cache** (trash icon, next to **Analyze**): this button empties the
   in-memory cache. The next scan reads GitHub again.
 * **Overlap**: the amber badge shows a real line overlap. The grey badge shows
@@ -140,9 +143,10 @@ keeps the data that it could read.
 
 * The tool scans **1000 open pull requests**. It takes the 1000 most recently
   updated. A larger repository gets a warning.
-* One analysis costs one request for each open PR, when the cache is cold.
-  A token allows 5000 requests per hour. Without a token, a large scan stops
-  early.
+* One analysis costs one request for each open PR, plus two requests for each
+  PR shown in the table (conversation comments and review comments), when the
+  cache is cold. A token allows 5000 requests per hour. Without a token, a
+  large scan stops early.
 * The server sends at most **60 related PRs** to the page. The map draws at
   most **30 PRs** and **30 files**. The tables show all visible PRs.
 * GitHub gives no `patch` for binary files and for very large diffs. It caps a
@@ -169,6 +173,8 @@ them.
 | `GET /repos/{owner}/{repo}/pulls?state=open` | open PRs: number, title, author, `base.ref`, `draft`, labels, body |
 | `GET /repos/{owner}/{repo}/pulls/{number}` | one PR, when the start PR is not in the open list |
 | `GET /repos/{owner}/{repo}/pulls/{number}/files` | changed files with the `patch` |
+| `GET /repos/{owner}/{repo}/issues/{number}/comments?per_page=1` | conversation comment count, read from the `Link` header |
+| `GET /repos/{owner}/{repo}/pulls/{number}/comments?per_page=1` | review comment count, read from the `Link` header |
 
 The server reads the `Link` header for pagination. It reads 100 PRs per page
 and 100 files per page.
