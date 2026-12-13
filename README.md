@@ -35,8 +35,12 @@ Node.js 18 or newer. There are no other dependencies and no build step.
 2. Run `npm start`, or `node server.js`.
 3. Open <http://localhost:3000>.
 4. Keep the repository field as `mixxxdj/mixxx`, or type another `owner/name`.
+   The field accepts any public repository. The list in `REPOS` adds
+   suggestions to it.
 5. Select **Start from a PR** and type a pull request number. Or select
    **Start from a file** and type a path such as `src/engine/bpm/bpmtap.cpp`.
+   A click on one of the two buttons moves the cursor to the field and selects
+   the text in it.
 6. Press **Analyze**.
 
 `HOST` and `PORT` set the bind address. The default is `0.0.0.0:3000`. Use
@@ -71,6 +75,7 @@ keeps the data that it could read.
 | --- | --- | --- |
 | `GITHUB_TOKEN` | empty | GitHub personal access token |
 | `DEFAULT_REPO` | `mixxxdj/mixxx` | repository at page start |
+| `REPOS` | empty | optional list for the repository picker, for example `mixxxdj/mixxx,mixxxdj/manual` |
 | `PORT` | `3000` | HTTP port |
 | `HOST` | `0.0.0.0` | bind address |
 | `GITHUB_API_BASE` | `https://api.github.com` | API address, for GitHub Enterprise or a local test server |
@@ -85,18 +90,22 @@ keeps the data that it could read.
 * **Hunks**: this column counts the `@@ -a,b +c,d @@` blocks of the pull
   request, over all changed files. It shows the size of the diff. A file
   without diff data adds no hunk.
-* **Changes**: this column shows the added lines (`+`), the deleted lines
-  (`-`) and their sum. GitHub reports the numbers for the whole pull request,
-  so files without diff data count too.
+* **Changes**: the first line shows the added lines (`+`) and the deleted
+  lines (`-`) of the files in view. The second line shows the same numbers for
+  the whole pull request. GitHub reports the numbers, so files without diff
+  data count too.
 * **Cache** (trash icon, next to **Analyze**): this button empties the
   in-memory cache. The next scan reads GitHub again.
 * **Overlap**: the amber badge shows a real line overlap. The grey badge shows
   a shared file without a line overlap.
 * **Touched files table**: the PRs of each file, the line ranges, the branches
   and a conflict-risk bar.
-* **Filters**: the branch chips, **Exclude drafts** and **Overlapping lines
-  only**. The filters change the map, the tables and the four counters
-  together.
+* **Filters**: the branch chips, **Exclude drafts**, **Overlapping lines
+  only** and the **Tag filter**. The filters change the map, the tables and
+  the four counters together. The tag filter compares the text with the tags
+  of each PR. Separate tags with a space or a comma. A plain tag must match.
+  A tag with the prefix `-` or `!` must not match, for example
+  `bug -draft` (bug yes, draft no).
 * **How line overlap works**: open this panel in the sidebar to read the rules
   of the filters in short form.
 
@@ -157,7 +166,7 @@ them.
 
 | Endpoint | Use |
 | --- | --- |
-| `GET /repos/{owner}/{repo}/pulls?state=open` | open PRs: number, title, author, `base.ref`, `draft`, body |
+| `GET /repos/{owner}/{repo}/pulls?state=open` | open PRs: number, title, author, `base.ref`, `draft`, labels, body |
 | `GET /repos/{owner}/{repo}/pulls/{number}` | one PR, when the start PR is not in the open list |
 | `GET /repos/{owner}/{repo}/pulls/{number}/files` | changed files with the `patch` |
 
@@ -168,7 +177,7 @@ The page uses these routes:
 
 | Route | Result |
 | --- | --- |
-| `GET /api/meta` | default repository, token state, cache TTL, limits |
+| `GET /api/meta` | default repository, repository list, token state, cache TTL, limits |
 | `GET /api/analyze?repo=owner/name&mode=pr&q=14210` | one analysis as JSON |
 | `GET /api/analyze?...&stream=1` | the same analysis as NDJSON progress events, then `{type:"result"}` |
 | `GET /api/rate-limit` | the last rate-limit numbers |
@@ -189,6 +198,7 @@ One PR in the result:
   "state": "open",
   "url": "https://github.com/mixxxdj/mixxx/pull/14210",
   "isStart": true,
+  "labels": ["bug", "dsp"],
   "hunks": 3,
   "additions": 179648,
   "deletions": 141006,
@@ -197,6 +207,8 @@ One PR in the result:
     {
       "filename": "src/engine/bpm/bpmtap.cpp",
       "patch": "@@ -88,6 +90,7 @@ ...",
+      "additions": 12,
+      "deletions": 3,
       "addedLines": [[91, 91]],
       "hasPatch": true
     }

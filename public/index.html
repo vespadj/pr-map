@@ -13,7 +13,9 @@
   <form class="controls" id="form" autocomplete="off">
     <div class="field">
       <label for="repo">Repository</label>
-      <input id="repo" name="repo" size="18" value="mixxxdj/mixxx" spellcheck="false">
+      <input id="repo" name="repo" size="18" list="repoList" value="mixxxdj/mixxx" spellcheck="false"
+             placeholder="owner/name">
+      <datalist id="repoList"></datalist>
     </div>
     <div class="mode" role="tablist" aria-label="Entry mode">
       <button type="button" id="btnPr" class="on" role="tab" aria-selected="true">Start from a PR</button>
@@ -45,6 +47,11 @@
           <button type="button" class="chip" id="chipDrafts">Exclude drafts</button>
           <button type="button" class="chip" id="chipOverlap">Overlapping lines only</button>
         </div>
+        <div class="tagfilter">
+          <label for="tagIn">Tag filter</label>
+          <input id="tagIn" type="search" size="18" placeholder="bug -draft" spellcheck="false" autocomplete="off">
+          <p class="tagnote">A tag must match. The prefix <span class="mono">-</span> or <span class="mono">!</span> excludes the tag. Separate tags with a space.</p>
+        </div>
         <p class="note" id="branchNote">Branches are read from <b>base.ref</b> of each open PR. Any branch becomes a metro line.</p>
         <details class="info">
           <summary>How line overlap works</summary>
@@ -52,7 +59,7 @@
             <p><b>Overlapping lines only</b> hides the PRs that share a file but not a line. A PR stays when at least one other visible PR edits the same region of a file.</p>
             <p>The page reads the added lines from the diff of each PR. Both ranges grow by 3 lines on each side, so two hunks up to 6 lines apart count as one region. Deleted lines get no range, so a PR that only removes lines can miss an overlap.</p>
             <p><b>Hunks</b> counts the <span class="mono">@@ -a,b +c,d @@</span> blocks of a PR. It shows the size of the diff, not the number of files. A file without diff data (binary or very large) adds no hunk.</p>
-            <p><b>Changes</b> shows the added lines, the deleted lines and their sum, over all changed files. GitHub reports these numbers, so they include files without diff data.</p>
+            <p><b>Changes</b> shows two lines. The first line counts the added and deleted lines of the files in view. The second line counts the whole pull request. GitHub reports these numbers, so they include files without diff data.</p>
             <p>This is an estimate. Only a real merge shows the true conflict.</p>
           </div>
         </details>
@@ -104,7 +111,7 @@
           <thead><tr>
             <th>PR</th><th>Title</th><th>Target</th><th>Author</th><th>Status</th>
             <th title="Total diff hunks (@@ blocks) in all changed files of the PR">Hunks</th>
-            <th title="Added and deleted lines, and their sum, over all changed files of the PR">Changes</th>
+            <th title="First line: added and deleted lines of the files in view. Second line: the whole PR">Changes</th>
             <th>Overlap</th><th>Relation</th><th>Suggested action</th>
           </tr></thead>
           <tbody id="prBody"><tr><td colspan="10" class="emptyrow">No analysis yet.</td></tr></tbody>

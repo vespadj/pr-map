@@ -28,6 +28,8 @@ const GITHUB_TOKEN = process.env.GITHUB_TOKEN || '';
 const GITHUB_API_BASE = process.env.GITHUB_API_BASE || 'https://api.github.com';
 const CACHE_TTL_MINUTES =
   Number(process.env.CACHE_TTL_MINUTES) > 0 ? Number(process.env.CACHE_TTL_MINUTES) : 20;
+// REPOS is an optional list for the repository picker: "owner/one, owner/two".
+const REPO_LIST = parseRepoList(process.env.REPOS, DEFAULT_REPO);
 
 const MAX_OPEN_PRS = 1000;       // hard cap from the v1 scope
 const MAX_RELATED_PRS = 60;      // what the page renders at once
@@ -135,6 +137,18 @@ function errorPayload(err) {
   };
 }
 
+/** Read a comma or space separated list of owner/name entries. */
+function parseRepoList(raw, fallback) {
+  const list = [];
+  for (const entry of String(raw || '').split(/[\s,]+/)) {
+    const repo = normalizeRepo(entry);
+    if (repo && !list.includes(repo)) list.push(repo);
+  }
+  const first = normalizeRepo(fallback);
+  if (first && !list.includes(first)) list.unshift(first);
+  return list;
+}
+
 function parsePrNumber(input) {
   const raw = String(input || '').trim().replace(/^#/, '');
   if (!/^\d{1,7}$/.test(raw)) return null;
@@ -175,6 +189,8 @@ function toPrData(pr, keepFiles, isStart) {
       return {
         filename: file.filename,
         patch: patch && patch.length > PATCH_SEND_LIMIT ? `${patch.slice(0, PATCH_SEND_LIMIT)}\n… (truncated)` : patch,
+        additions: Number(file.additions) || 0,
+        deletions: Number(file.deletions) || 0,
         addedLines: parseAddedLines(patch),
         hasPatch: Boolean(patch)
       };
@@ -188,6 +204,7 @@ function toPrData(pr, keepFiles, isStart) {
     state: pr.state || 'open',
     url: pr.url,
     isStart: Boolean(isStart),
+    labels: pr.labels || [],
     hunks,
     additions,
     deletions,
@@ -493,6 +510,7 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/api/meta') {
     sendJson(res, 200, {
       defaultRepo: DEFAULT_REPO,
+      repos: REPO_LIST,
       tokenSet: GITHUB_TOKEN !== '',
       apiBase: GITHUB_API_BASE,
       cacheTtlSeconds: Math.round(client.ttlMs / 1000),

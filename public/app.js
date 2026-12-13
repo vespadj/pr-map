@@ -34,6 +34,8 @@
   const el = {
     form: document.getElementById('form'),
     repo: document.getElementById('repo'),
+    repoList: document.getElementById('repoList'),
+    tagIn: document.getElementById('tagIn'),
     start: document.getElementById('startIn'),
     inLabel: document.getElementById('inLbl'),
     btnPr: document.getElementById('btnPr'),
@@ -65,6 +67,7 @@
     branches: [],
     excludeDrafts: false,
     onlyOverlapping: false,
+    tags: '',
     busy: false,
     hover: null
   };
@@ -88,6 +91,22 @@
 
   function formatCount(value) {
     return Number(value || 0).toLocaleString();
+  }
+
+  /** One "+added -deleted" line for a table cell. */
+  function changeLine(additions, deletions, className) {
+    const line = document.createElement('span');
+    line.className = className || 'chg';
+    const add = document.createElement('span');
+    add.className = 'add';
+    add.textContent = `+${formatCount(additions)}`;
+    const del = document.createElement('span');
+    del.className = 'del';
+    del.textContent = `-${formatCount(deletions)}`;
+    line.appendChild(add);
+    line.appendChild(document.createTextNode(' '));
+    line.appendChild(del);
+    return line;
   }
 
   function truncate(text, max) {
@@ -184,7 +203,7 @@
 
   // ------------------------------------------------------------------- boot
 
-  function setMode(mode) {
+  function setMode(mode, focusField) {
     state.mode = mode;
     const isPr = mode === 'pr';
     el.btnPr.classList.toggle('on', isPr);
@@ -195,6 +214,21 @@
     el.start.placeholder = isPr ? '14210' : 'src/engine/bpm/bpmtap.cpp';
     el.start.size = isPr ? 8 : 26;
     if (!el.start.value.trim()) el.start.value = isPr ? '' : '';
+    // A click on the mode button moves the cursor to the field it describes.
+    if (focusField) {
+      el.start.focus();
+      el.start.select();
+    }
+  }
+
+  /** Fill the repository suggestions from REPOS in .env. */
+  function fillRepoList(repos) {
+    clear(el.repoList);
+    for (const repo of repos || []) {
+      const option = document.createElement('option');
+      option.value = repo;
+      el.repoList.appendChild(option);
+    }
   }
 
   async function boot() {
@@ -202,8 +236,8 @@
     el.chipDrafts.classList.toggle('on', state.excludeDrafts);
     el.chipOverlap.classList.toggle('on', state.onlyOverlapping);
 
-    el.btnPr.addEventListener('click', () => setMode('pr'));
-    el.btnFile.addEventListener('click', () => setMode('file'));
+    el.btnPr.addEventListener('click', () => setMode('pr', true));
+    el.btnFile.addEventListener('click', () => setMode('file', true));
     el.form.addEventListener('submit', (event) => {
       event.preventDefault();
       runAnalysis();
@@ -218,6 +252,10 @@
       el.chipOverlap.classList.toggle('on', state.onlyOverlapping);
       render();
     });
+    el.tagIn.addEventListener('input', () => {
+      state.tags = el.tagIn.value;
+      render();
+    });
     el.cache.addEventListener('click', clearCache);
 
     try {
@@ -229,6 +267,7 @@
     }
     describeCache();
 
+    fillRepoList(state.meta.repos);
     if (state.meta.defaultRepo) el.repo.value = state.meta.defaultRepo;
     if (state.meta.tokenSet) {
       el.hint.textContent = 'GitHub token loaded · reads only public data';
@@ -385,10 +424,36 @@
     return !entry || entry.enabled;
   }
 
+  /** Split the tag box on commas and spaces. */
+  function tagTerms() {
+    return String(state.tags || '').trim().toLowerCase().split(/[\s,]+/).filter(Boolean);
+  }
+
+  /**
+   * One term must match one tag. A term with the prefix "-" or "!" excludes
+   * every PR that has that tag.
+   */
+  function matchTags(pr, terms) {
+    if (terms.length === 0) return true;
+    const labels = (pr.labels || []).map((label) => String(label).toLowerCase());
+    for (const term of terms) {
+      const negated = term.startsWith('-') || term.startsWith('!');
+      const needle = negated ? term.slice(1) : term;
+      if (!needle) continue;
+      const found = labels.some((label) => label.includes(needle));
+      if (negated ? found : !found) return false;
+    }
+    return true;
+  }
+
   function visiblePrs() {
     if (!state.data) return [];
+    const terms = tagTerms();
     let list = state.data.prs.filter(
-      (pr) => branchEnabled(pr.baseRef) && !(state.excludeDrafts && pr.isDraft)
+      (pr) =>
+        branchEnabled(pr.baseRef) &&
+        !(state.excludeDrafts && pr.isDraft) &&
+        matchTags(pr, terms)
     );
     if (state.onlyOverlapping) {
       const info = analyzeOverlaps(list);
@@ -918,28 +983,23 @@
       hunksCell.appendChild(hunkText);
       row.appendChild(hunksCell);
 
-      // Changes: added and deleted lines of the whole PR, with their sum.
+      // Changes: files in view on the first line, the whole PR on the second.
       const changesCell = cell();
-      const additions = Number.isFinite(pr.additions) ? pr.additions : null;
-      const deletions = Number.isFinite(pr.deletions) ? pr.deletions : null;
-      if (additions === null && deletions === null) {
+      const fileAdd = (pr.files || []).reduce((sum, file) => sum + (Number(file.additions) || 0), 0);
+      const fileDel = (pr.files || []).reduce((sum, file) => sum + (Number(file.deletions) || 0), 0);
+      const prAdd = Number.isFinite(pr.additions) ? pr.additions : null;
+      const prDel = Number.isFinite(pr.deletions) ? pr.deletions : null;
+      if ((pr.files || []).length > 0) {
+        changesCell.appendChild(changeLine(fileAdd, fileDel, 'chg'));
+      } else if (prAdd === null && prDel === null) {
         changesCell.appendChild(document.createTextNode('—'));
-      } else {
-        const addSpan = document.createElement('span');
-        addSpan.className = 'mono add';
-        addSpan.textContent = `+${formatCount(additions || 0)}`;
-        const delSpan = document.createElement('span');
-        delSpan.className = 'mono del';
-        delSpan.textContent = `-${formatCount(deletions || 0)}`;
-        changesCell.appendChild(addSpan);
-        changesCell.appendChild(document.createTextNode(' '));
-        changesCell.appendChild(delSpan);
-        const total = document.createElement('span');
-        total.className = 'lines';
-        total.textContent = `${formatCount((additions || 0) + (deletions || 0))} lines changed`;
-        changesCell.appendChild(total);
       }
-      changesCell.title = 'Added lines, deleted lines and their sum. GitHub counts all changed files.';
+      if (prAdd !== null || prDel !== null) {
+        const whole = changeLine(prAdd || 0, prDel || 0, 'chg total');
+        whole.title = 'The whole pull request, all changed files';
+        changesCell.appendChild(whole);
+      }
+      changesCell.title = 'First line: the files in view. Second line: the whole pull request.';
       row.appendChild(changesCell);
 
       // Overlap
