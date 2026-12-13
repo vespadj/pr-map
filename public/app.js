@@ -36,6 +36,7 @@
     repo: document.getElementById('repo'),
     repoList: document.getElementById('repoList'),
     tagIn: document.getElementById('tagIn'),
+    tagChips: document.getElementById('tagChips'),
     start: document.getElementById('startIn'),
     inLabel: document.getElementById('inLbl'),
     btnPr: document.getElementById('btnPr'),
@@ -68,6 +69,7 @@
     excludeDrafts: false,
     onlyOverlapping: false,
     tags: '',
+    tagPicks: [],
     busy: false,
     hover: null
   };
@@ -118,6 +120,22 @@
   function basename(path) {
     const parts = String(path || '').split('/');
     return parts[parts.length - 1] || path;
+  }
+
+  /** Short, stable date for a table cell. */
+  function formatDay(value) {
+    if (!value) return '—';
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '—';
+    return date.toLocaleDateString(undefined, { day: '2-digit', month: 'short', year: 'numeric' });
+  }
+
+  function dateNode(value) {
+    const span = document.createElement('span');
+    span.className = value ? 'date' : 'date muted';
+    span.textContent = formatDay(value);
+    if (value) span.title = new Date(value).toLocaleString();
+    return span;
   }
 
   function formatRanges(ranges, max) {
@@ -278,6 +296,7 @@
         'Create a personal access token with the "public_repo" scope, put GITHUB_TOKEN=... in the .env file next to server.js, then restart the server.');
     }
 
+    renderTagChips();
     render();
   }
 
@@ -383,8 +402,11 @@
   function acceptResult(data) {
     state.data = data;
     state.branches = (data.branches || []).map((name) => ({ name, color: colorFor(name), enabled: true }));
+    const names = new Set(tagStats().map(([name]) => name));
+    state.tagPicks = state.tagPicks.filter((pick) => names.has(pick.name));
     renderChips();
     renderLegend();
+    renderTagChips();
 
     hideBanners();
     if (!data.notice && state.meta && state.meta.tokenSet === false) {
@@ -429,6 +451,16 @@
     return String(state.tags || '').trim().toLowerCase().split(/[\s,]+/).filter(Boolean);
   }
 
+  /** Free-text terms plus the terms of the tag chips in the sidebar. */
+  function tagQueryTerms() {
+    const terms = tagTerms();
+    for (const pick of state.tagPicks) {
+      const name = String(pick.name).toLowerCase();
+      terms.push(pick.mode === 'neg' ? `-${name}` : name);
+    }
+    return terms;
+  }
+
   /**
    * One term must match one tag. A term with the prefix "-" or "!" excludes
    * every PR that has that tag.
@@ -448,7 +480,7 @@
 
   function visiblePrs() {
     if (!state.data) return [];
-    const terms = tagTerms();
+    const terms = tagQueryTerms();
     let list = state.data.prs.filter(
       (pr) =>
         branchEnabled(pr.baseRef) &&
@@ -513,6 +545,82 @@
     }
   }
 
+  /** Tags of the analysis, most used first. */
+  function tagStats() {
+    const counts = new Map();
+    for (const pr of state.data ? state.data.prs : []) {
+      for (const label of pr.labels || []) {
+        const name = String(label);
+        counts.set(name, (counts.get(name) || 0) + 1);
+      }
+    }
+    return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  }
+
+  /**
+   * One tap includes a tag and one more tap clears it. Two quick taps deny it.
+   * The chip node stays in place, so a double tap reaches the same element.
+   */
+  function bindTagChip(chip, name) {
+    let timer = null;
+    chip.addEventListener('click', () => {
+      const pick = state.tagPicks.find((item) => item.name === name);
+      if (timer) {
+        window.clearTimeout(timer);
+        timer = null;
+        setTagMode(name, pick && pick.mode === 'neg' ? null : 'neg', chip);
+        return;
+      }
+      setTagMode(name, pick ? null : 'on', chip);
+      timer = window.setTimeout(() => {
+        timer = null;
+      }, 260);
+    });
+  }
+
+  function setTagMode(name, mode, chipEl) {
+    state.tagPicks = state.tagPicks.filter((item) => item.name !== name);
+    if (mode) state.tagPicks.push({ name, mode });
+    if (chipEl) applyChipState(chipEl, name);
+    else renderTagChips();
+    render();
+  }
+
+  function applyChipState(chip, name) {
+    const pick = state.tagPicks.find((item) => item.name === name);
+    const mode = pick ? pick.mode : null;
+    chip.className = `chip tagchip${mode === 'on' ? ' on' : ''}${mode === 'neg' ? ' neg' : ''}`;
+    chip.title = mode === 'neg'
+      ? `Excluding the PRs with ${name}. Tap to clear.`
+      : mode === 'on'
+        ? `Only the PRs with ${name}. Tap to clear, tap twice to exclude.`
+        : `Tap to include ${name}. Tap twice to exclude it.`;
+  }
+
+  function renderTagChips() {
+    if (!el.tagChips) return;
+    clear(el.tagChips);
+    const stats = tagStats();
+    if (stats.length === 0) {
+      const muted = document.createElement('span');
+      muted.className = 'muted';
+      muted.textContent = state.data ? 'No tags in view.' : 'Tags appear after an analysis.';
+      el.tagChips.appendChild(muted);
+      return;
+    }
+    for (const [name, count] of stats.slice(0, 14)) {
+      const pick = state.tagPicks.find((item) => item.name === name);
+      const mode = pick ? pick.mode : null;
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.dataset.tag = name;
+      chip.textContent = `${name} ${count}`;
+      applyChipState(chip, name);
+      bindTagChip(chip, name);
+      el.tagChips.appendChild(chip);
+    }
+  }
+
   function renderLegend() {
     clear(el.branchLegend);
     for (const branch of state.branches) {
@@ -561,7 +669,7 @@
       clear(el.prBody);
       const prRow = document.createElement('tr');
       const prCell = document.createElement('td');
-      prCell.colSpan = 10;
+      prCell.colSpan = 14;
       prCell.className = 'emptyrow';
       prCell.textContent = 'No analysis yet.';
       prRow.appendChild(prCell);
@@ -937,7 +1045,7 @@
     if (visible.length === 0) {
       const row = document.createElement('tr');
       const td = document.createElement('td');
-      td.colSpan = 10;
+      td.colSpan = 14;
       td.className = 'emptyrow';
       td.textContent = 'No pull request to show.';
       row.appendChild(td);
@@ -966,6 +1074,54 @@
       const target = cell(badge(pr.baseRef, colorFor(pr.baseRef)));
       row.appendChild(target);
       row.appendChild(cell(`@${pr.author}`));
+
+      // Dates: when the PR started, and the last commit or comment.
+      row.appendChild(cell(dateNode(pr.createdAt)));
+      row.appendChild(cell(dateNode(pr.updatedAt)));
+
+      // Comments: conversation plus review, total first.
+      const commentsCell = cell();
+      const hasCounts = Number.isFinite(pr.comments) || Number.isFinite(pr.reviewComments);
+      if (!hasCounts) {
+        commentsCell.appendChild(document.createTextNode('—'));
+      } else {
+        const talk = Number(pr.comments) || 0;
+        const review = Number(pr.reviewComments) || 0;
+        const wrap = document.createElement('span');
+        wrap.className = 'cmts';
+        wrap.appendChild(document.createTextNode(String(talk + review)));
+        const sub = document.createElement('span');
+        sub.className = 'sub';
+        sub.textContent = `${talk} + ${review} rev`;
+        sub.title = `${talk} conversation comment(s), ${review} review comment(s)`;
+        wrap.appendChild(sub);
+        commentsCell.appendChild(wrap);
+        commentsCell.title = sub.title;
+      }
+      row.appendChild(commentsCell);
+
+      // Tags: the labels of the PR, three at most.
+      const tagsCell = cell();
+      tagsCell.className = 'tagcell';
+      const labels = pr.labels || [];
+      if (labels.length === 0) {
+        tagsCell.appendChild(document.createTextNode('—'));
+      } else {
+        for (const name of labels.slice(0, 3)) {
+          const tag = badge(name, '#8b93a7');
+          tag.className = 'badge tag';
+          tag.title = name;
+          tagsCell.appendChild(tag);
+        }
+        if (labels.length > 3) {
+          const more = document.createElement('span');
+          more.className = 'muted mono';
+          more.textContent = ` +${labels.length - 3}`;
+          more.title = labels.slice(3).join(', ');
+          tagsCell.appendChild(more);
+        }
+      }
+      row.appendChild(tagsCell);
 
       const status = cell();
       if (pr.isDraft) status.appendChild(badge('Draft', '#d29922'));

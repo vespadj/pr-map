@@ -59,7 +59,8 @@
         <div class="tagfilter">
           <label for="tagIn">Tag filter</label>
           <input id="tagIn" type="search" size="18" placeholder="bug -draft" spellcheck="false" autocomplete="off">
-          <p class="tagnote">A tag must match. The prefix <span class="mono">-</span> or <span class="mono">!</span> excludes the tag. Separate tags with a space.</p>
+          <div class="tagchips" id="tagChips"></div>
+          <p class="tagnote">Tap a tag to keep only its PRs. Tap it twice to exclude them: the red inner ring marks a denied filter. In the box, the prefix <span class="mono">-</span> or <span class="mono">!</span> excludes a tag.</p>
         </div>
         <p class="note" id="branchNote">Branches are read from <b>base.ref</b> of each open PR. Any branch becomes a metro line.</p>
         <details class="info">
@@ -118,12 +119,16 @@
       <div class="tablewrap">
         <table id="tblPr">
           <thead><tr>
-            <th>PR</th><th>Title</th><th>Target</th><th>Author</th><th>Status</th>
+            <th>PR</th><th>Title</th><th>Target</th><th>Author</th>
+            <th title="Date the pull request was opened">Opened</th>
+            <th title="GitHub updates this date on a new commit, comment or label change">Last activity</th>
+            <th title="Conversation comments plus review comments">Comments</th>
+            <th>Tags</th><th>Status</th>
             <th title="Total diff hunks (@@ blocks) in all changed files of the PR">Hunks</th>
             <th title="First line: added and deleted lines of the files in view. Second line: the whole PR">Changes</th>
             <th>Overlap</th><th>Relation</th><th>Suggested action</th>
           </tr></thead>
-          <tbody id="prBody"><tr><td colspan="10" class="emptyrow">No analysis yet.</td></tr></tbody>
+          <tbody id="prBody"><tr><td colspan="14" class="emptyrow">No analysis yet.</td></tr></tbody>
         </table>
       </div>
     </div>

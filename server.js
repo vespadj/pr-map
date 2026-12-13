@@ -205,6 +205,10 @@ function toPrData(pr, keepFiles, isStart) {
     url: pr.url,
     isStart: Boolean(isStart),
     labels: pr.labels || [],
+    createdAt: pr.createdAt || null,
+    updatedAt: pr.updatedAt || null,
+    comments: Number.isFinite(pr.comments) ? pr.comments : null,
+    reviewComments: Number.isFinite(pr.reviewComments) ? pr.reviewComments : null,
     hunks,
     additions,
     deletions,
@@ -368,6 +372,21 @@ async function analyze(params, onProgress) {
   if (backports.length === 0 && backportInput.length > 1) {
     warnings.push('No backport pairs detected between the pull requests in this view.');
   }
+
+  // The pull list carries no comment count, so ask only for the PRs in view.
+  // A failure leaves the column empty; it must not stop the analysis.
+  await Promise.all(
+    prData.map(async (pr) => {
+      try {
+        const counts = await client.commentCounts(repo, pr.number);
+        pr.comments = counts.comments;
+        pr.reviewComments = counts.reviewComments;
+      } catch (err) {
+        pr.comments = null;
+        pr.reviewComments = null;
+      }
+    })
+  );
 
   progress({ phase: 'done', message: 'Analysis complete.' });
 
