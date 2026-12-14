@@ -44,7 +44,8 @@ const client = createClient({
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const SHARED_FILES = new Map([
-  ['/shared/overlap.js', path.join(__dirname, 'lib', 'overlap.js')]
+  ['/shared/overlap.js', path.join(__dirname, 'lib', 'overlap.js')],
+  ['/shared/ignore.js', path.join(__dirname, 'lib', 'ignore.js')]
 ]);
 const MIME = {
   '.html': 'text/html; charset=utf-8',

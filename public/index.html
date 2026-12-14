@@ -64,6 +64,15 @@
           <div class="tagchips" id="tagChips"></div>
           <p class="tagnote">Tap a tag to keep only its PRs. Tap it twice to exclude them: the red inner ring marks a denied filter. In the box, the prefix <span class="mono">-</span> or <span class="mono">!</span> excludes a tag.</p>
         </div>
+        <div class="tagfilter filefilter">
+          <label for="ignoreIn">Ignore files</label>
+          <input id="ignoreIn" type="search" size="18" placeholder="CMakeLists.txt *.cmake" spellcheck="false" autocomplete="off">
+          <div class="ignoremeta">
+            <span class="tagnote" id="ignoreCount">No files hidden.</span>
+            <button type="button" class="linkbtn" id="ignoreClear" hidden>Show all</button>
+          </div>
+          <p class="tagnote">A name matches the file in any folder. <span class="mono">*</span> matches any text. Separate patterns with a space or a comma.</p>
+        </div>
         <p class="note" id="branchNote">Branches are read from <b>base.ref</b> of each open PR. Any branch becomes a metro line.</p>
         <details class="info">
           <summary>How line overlap works</summary>
@@ -72,6 +81,7 @@
             <p>The page reads the added lines from the diff of each PR. Both ranges grow by 3 lines on each side, so two hunks up to 6 lines apart count as one region. Deleted lines get no range, so a PR that only removes lines can miss an overlap.</p>
             <p><b>Hunks</b> counts the <span class="mono">@@ -a,b +c,d @@</span> blocks of a PR. It shows the size of the diff, not the number of files. A file without diff data (binary or very large) adds no hunk.</p>
             <p><b>Changes</b> shows two lines. The first line counts the added and deleted lines of the files in view. The second line counts the whole pull request. GitHub reports these numbers, so they include files without diff data.</p>
+            <p><b>Ignore files</b> removes noisy files, such as <span class="mono">CMakeLists.txt</span>, from the map, the file table and the overlap check. The PRs stay. Tap the eye slash on a file station or a file row to hide that file, or type patterns in the box. A pattern without a slash matches the file name in any folder. The list stays in the browser.</p>
             <p>This is an estimate. Only a real merge shows the true conflict.</p>
           </div>
         </details>
@@ -139,8 +149,8 @@
       <h2>Touched files — who changes what, and where</h2>
       <div class="tablewrap">
         <table id="tblFile">
-          <thead><tr><th>File</th><th>Active PRs</th><th>Lines touched</th><th>Branches involved</th><th>Conflict risk</th></tr></thead>
-          <tbody id="fileBody"><tr><td colspan="5" class="emptyrow">No analysis yet.</td></tr></tbody>
+          <thead><tr><th>File</th><th>Active PRs</th><th>Lines touched</th><th>Branches involved</th><th>Conflict risk</th><th title="Hide a file from the map, the overlap check and this table">Hide</th></tr></thead>
+          <tbody id="fileBody"><tr><td colspan="6" class="emptyrow">No analysis yet.</td></tr></tbody>
         </table>
       </div>
     </div>
@@ -148,6 +158,7 @@
 </div>
 
 <script src="/shared/overlap.js"></script>
+<script src="/shared/ignore.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

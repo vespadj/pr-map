@@ -9,6 +9,7 @@
  */
 (function () {
   const O = window.PROverlap;
+  const I = window.PRIgnore;
   const SVG_NS = 'http://www.w3.org/2000/svg';
 
   const COLOR_PRESET = {
@@ -37,6 +38,9 @@
     repoList: document.getElementById('repoList'),
     tagIn: document.getElementById('tagIn'),
     tagChips: document.getElementById('tagChips'),
+    ignoreIn: document.getElementById('ignoreIn'),
+    ignoreCount: document.getElementById('ignoreCount'),
+    ignoreClear: document.getElementById('ignoreClear'),
     start: document.getElementById('startIn'),
     inLabel: document.getElementById('inLbl'),
     btnPr: document.getElementById('btnPr'),
@@ -72,6 +76,7 @@
     onlyOverlapping: false,
     tags: '',
     tagPicks: [],
+    ignoreText: '',
     busy: false,
     hover: null,
     selectedPr: null,
@@ -81,6 +86,7 @@
   };
 
   const TAG_PICKS_KEY = 'pr-map:tagPicks';
+  const IGNORED_KEY = 'pr-map:ignoredFiles';
 
   function loadTagPicks() {
     try {
@@ -100,6 +106,23 @@
   function saveTagPicks() {
     try {
       window.localStorage.setItem(TAG_PICKS_KEY, JSON.stringify(state.tagPicks));
+    } catch (err) {
+      // Storage may be unavailable; keep going without persistence.
+    }
+  }
+
+  function loadIgnoredText() {
+    try {
+      const raw = window.localStorage.getItem(IGNORED_KEY);
+      return typeof raw === 'string' ? raw : '';
+    } catch (err) {
+      return '';
+    }
+  }
+
+  function saveIgnoredText() {
+    try {
+      window.localStorage.setItem(IGNORED_KEY, state.ignoreText);
     } catch (err) {
       // Storage may be unavailable; keep going without persistence.
     }
@@ -283,6 +306,8 @@
   async function boot() {
     setMode('pr');
     state.tagPicks = loadTagPicks();
+    state.ignoreText = loadIgnoredText();
+    if (el.ignoreIn) el.ignoreIn.value = state.ignoreText;
     el.chipDrafts.classList.toggle('on', state.excludeDrafts);
     el.chipOverlap.classList.toggle('on', state.onlyOverlapping);
 
@@ -304,6 +329,17 @@
     });
     el.tagIn.addEventListener('input', () => {
       state.tags = el.tagIn.value;
+      render();
+    });
+    if (el.ignoreIn) el.ignoreIn.addEventListener('input', () => {
+      state.ignoreText = el.ignoreIn.value;
+      saveIgnoredText();
+      render();
+    });
+    if (el.ignoreClear) el.ignoreClear.addEventListener('click', () => {
+      state.ignoreText = '';
+      if (el.ignoreIn) el.ignoreIn.value = '';
+      saveIgnoredText();
       render();
     });
     el.cache.addEventListener('click', clearCache);
@@ -533,6 +569,108 @@
     return true;
   }
 
+  // ------------------------------------------------------------ ignored files
+
+  let ignoreCache = { text: null, patterns: [] };
+
+  /** Patterns of the "Ignore files" box, parsed once per change. */
+  function ignorePatterns() {
+    if (!I) return [];
+    if (ignoreCache.text !== state.ignoreText) {
+      ignoreCache = { text: state.ignoreText, patterns: I.parsePatterns(state.ignoreText) };
+    }
+    return ignoreCache.patterns;
+  }
+
+  /** Copy each PR with the ignored files removed; the PR itself stays. */
+  function applyIgnoredFiles(prs) {
+    const patterns = ignorePatterns();
+    if (patterns.length === 0) return prs;
+    let changed = false;
+    const out = prs.map((pr) => {
+      const files = pr.files || [];
+      const kept = files.filter((file) => !I.isIgnored(file.filename, patterns));
+      if (kept.length === files.length) return pr;
+      changed = true;
+      return Object.assign({}, pr, { files: kept });
+    });
+    return changed ? out : prs;
+  }
+
+  /** Hide one file: add it to the box and redraw. */
+  function addIgnoredFile(filename) {
+    if (I && I.isIgnored(filename, ignorePatterns())) return;
+    const current = String(state.ignoreText || '').trim();
+    state.ignoreText = current ? `${current} ${filename}` : filename;
+    if (el.ignoreIn) el.ignoreIn.value = state.ignoreText;
+    saveIgnoredText();
+    render();
+  }
+
+  /** How many distinct files of the analysis the patterns hide. */
+  function ignoredFileCount() {
+    const patterns = ignorePatterns();
+    if (patterns.length === 0 || !state.data) return 0;
+    const seen = new Set();
+    for (const pr of state.data.prs || []) {
+      for (const file of pr.files || []) {
+        if (!seen.has(file.filename) && I.isIgnored(file.filename, patterns)) seen.add(file.filename);
+      }
+    }
+    return seen.size;
+  }
+
+  /** Update the count and the "Show all" button under the box. */
+  function renderIgnoreMeta() {
+    if (!el.ignoreCount) return;
+    const patterns = ignorePatterns();
+    const count = ignoredFileCount();
+    el.ignoreCount.textContent = patterns.length === 0
+      ? 'No files hidden.'
+      : `${count} file${count === 1 ? '' : 's'} hidden.`;
+    if (el.ignoreClear) el.ignoreClear.hidden = patterns.length === 0;
+  }
+
+  /** Small eye-with-a-slash icon for the hide buttons. */
+  function eyeOffSvg() {
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    const eye = document.createElementNS(SVG_NS, 'path');
+    eye.setAttribute('d', 'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z');
+    const pupil = document.createElementNS(SVG_NS, 'circle');
+    pupil.setAttribute('cx', '12');
+    pupil.setAttribute('cy', '12');
+    pupil.setAttribute('r', '3');
+    const slash = document.createElementNS(SVG_NS, 'line');
+    slash.setAttribute('x1', '3');
+    slash.setAttribute('y1', '21');
+    slash.setAttribute('x2', '21');
+    slash.setAttribute('y2', '3');
+    svg.appendChild(eye);
+    svg.appendChild(pupil);
+    svg.appendChild(slash);
+    return svg;
+  }
+
+  /** Last cell of a file row: the button that hides that file. */
+  function hideCell(filename) {
+    const td = document.createElement('td');
+    td.className = 'hidecell';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'hidebtn';
+    btn.title = `Hide ${filename} from the map, the overlap check and this table`;
+    btn.setAttribute('aria-label', `Hide ${filename}`);
+    btn.appendChild(eyeOffSvg());
+    btn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      addIgnoredFile(filename);
+    });
+    td.appendChild(btn);
+    return td;
+  }
+
   function visiblePrs() {
     if (!state.data) return [];
     const terms = tagQueryTerms();
@@ -542,6 +680,7 @@
         !(state.excludeDrafts && pr.isDraft) &&
         matchTags(pr, terms)
     );
+    list = applyIgnoredFiles(list);
     if (state.onlyOverlapping) {
       const info = analyzeOverlaps(list);
       list = list.filter((pr) => {
@@ -727,6 +866,7 @@
   }
 
   function render() {
+    renderIgnoreMeta();
     if (!state.data) {
       el.graphTitle.textContent = 'Metro map';
       renderChips();
@@ -743,7 +883,7 @@
       clear(el.fileBody);
       const fileRow = document.createElement('tr');
       const fileCell = document.createElement('td');
-      fileCell.colSpan = 5;
+      fileCell.colSpan = 6;
       fileCell.className = 'emptyrow';
       fileCell.textContent = 'No analysis yet.';
       fileRow.appendChild(fileCell);
@@ -972,6 +1112,22 @@
       const title = svgEl('title');
       title.textContent = `${filename}\n${prsHere.length} visible PR(s)`;
       group.appendChild(title);
+      const hide = svgEl('g', {
+        class: 'filehide',
+        transform: `translate(${pos.x + radius - 1},${pos.y - radius + 1})`
+      });
+      hide.appendChild(svgEl('circle', { class: 'eyebg', cx: 0, cy: 0, r: 9 }));
+      const hideIcon = svgEl('g', { transform: 'scale(0.52) translate(-12,-12)' });
+      hideIcon.appendChild(svgEl('path', { class: 'eyeline', d: 'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z' }));
+      hideIcon.appendChild(svgEl('circle', { class: 'eyeline', cx: 12, cy: 12, r: 3 }));
+      hideIcon.appendChild(svgEl('line', { class: 'eyeslash', x1: 3, y1: 21, x2: 21, y2: 3 }));
+      hide.appendChild(hideIcon);
+      hide.appendChild(svgEl('title', {}, `Hide ${filename} from the map, the overlap check and the file table`));
+      hide.addEventListener('click', (event) => {
+        event.stopPropagation();
+        addIgnoredFile(filename);
+      });
+      group.appendChild(hide);
       group.addEventListener('pointerenter', () => hoverFile(filename));
       group.addEventListener('pointerleave', clearHover);
       group.addEventListener('click', () => focusFileRow(filename));
@@ -1377,7 +1533,7 @@
     if (rows.size === 0) {
       const row = document.createElement('tr');
       const td = document.createElement('td');
-      td.colSpan = 5;
+      td.colSpan = 6;
       td.className = 'emptyrow';
       td.textContent = 'No files in view.';
       row.appendChild(td);
@@ -1428,6 +1584,7 @@
         riskCell.appendChild(document.createTextNode(` ${percent}%`));
       }
       row.appendChild(riskCell);
+      row.appendChild(hideCell(filename));
 
       el.fileBody.appendChild(row);
     });
