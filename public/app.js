@@ -25,6 +25,9 @@
   const MAX_GRAPH_FILES = 30;
   const MAX_GRAPH_PRS = 30;
   const OVERLAP_CONTEXT = 3;
+  const MAX_ZOOM_SCALE = 4;
+  const VIEW_PAD = 24;
+  const ZOOM_STEP = 1.4;
 
   const RAIL_TOP = 110;
   const RAIL_GAP = 150;
@@ -63,6 +66,11 @@
     graphStatus: document.getElementById('graphStatus'),
     stage: document.getElementById('stage'),
     graph: document.getElementById('graph'),
+    zoomCtl: document.getElementById('zoomCtl'),
+    zoomIn: document.getElementById('zoomIn'),
+    zoomOut: document.getElementById('zoomOut'),
+    zoom100: document.getElementById('zoom100'),
+    zoomFit: document.getElementById('zoomFit'),
     prBody: document.getElementById('prBody'),
     fileBody: document.getElementById('fileBody')
   };
@@ -82,7 +90,10 @@
     selectedPr: null,
     history: [],
     historyIndex: -1,
-    navigating: false
+    navigating: false,
+    view: null,
+    graphBox: null,
+    viewMode: 'fit'
   };
 
   const TAG_PICKS_KEY = 'pr-map:tagPicks';
@@ -345,6 +356,7 @@
     el.cache.addEventListener('click', clearCache);
     if (el.navBack) el.navBack.addEventListener('click', navigateBack);
     if (el.navForward) el.navForward.addEventListener('click', navigateForward);
+    bindMapControls();
 
     try {
       const response = await fetch('/api/meta');
@@ -850,12 +862,18 @@
     clear(el.graph);
     const empty = el.stage.querySelector('.graphempty');
     if (empty) empty.remove();
+    el.stage.classList.remove('is-empty');
     el.graph.classList.remove('hidden');
+    if (el.zoomCtl) el.zoomCtl.hidden = false;
   }
 
   function graphMessage(title, text) {
     clearGraph();
     el.graph.classList.add('hidden');
+    el.stage.classList.add('is-empty');
+    if (el.zoomCtl) el.zoomCtl.hidden = true;
+    state.view = null;
+    state.graphBox = null;
     const box = document.createElement('div');
     box.className = 'graphempty';
     const heading = document.createElement('b');
@@ -863,6 +881,241 @@
     box.appendChild(heading);
     box.appendChild(document.createTextNode(text || ''));
     el.stage.appendChild(box);
+  }
+
+  // -------------------------------------------------------------------- zoom
+
+  // The view is a centre point in map units and a scale: screen pixels per map unit.
+  // 100% means a scale of 1, so the text has the same size as in a small map.
+
+  function containerSize() {
+    const rect = el.graph.getBoundingClientRect();
+    return {
+      left: rect.left, top: rect.top,
+      w: rect.width || 1000, h: rect.height || 520
+    };
+  }
+
+  /** Scale at which the whole map fits in the view, with a small margin. */
+  function fitScale() {
+    const box = state.graphBox;
+    if (!box) return 1;
+    const c = containerSize();
+    return Math.min(c.w / (box.width + VIEW_PAD * 2), c.h / (box.height + VIEW_PAD * 2)) || 1;
+  }
+
+  function zoomLimits() {
+    return { min: Math.min(fitScale(), 1), max: MAX_ZOOM_SCALE };
+  }
+
+  function applyView() {
+    if (!state.view) return;
+    const c = containerSize();
+    const scale = state.view.scale;
+    const w = c.w / scale;
+    const h = c.h / scale;
+    const x = state.view.cx - w / 2;
+    const y = state.view.cy - h / 2;
+    el.graph.setAttribute('viewBox', `${x} ${y} ${w} ${h}`);
+    const limits = zoomLimits();
+    if (el.zoomIn) el.zoomIn.disabled = scale >= limits.max - 0.001;
+    if (el.zoomOut) el.zoomOut.disabled = scale <= limits.min + 0.001;
+    if (el.zoom100) {
+      const at100 = Math.abs(scale - 1) <= 0.001;
+      el.zoom100.classList.toggle('on', at100);
+      el.zoom100.setAttribute('aria-pressed', String(at100));
+    }
+    if (el.zoomFit) {
+      const atFit = state.viewMode === 'fit';
+      el.zoomFit.classList.toggle('on', atFit);
+      el.zoomFit.setAttribute('aria-pressed', String(atFit));
+    }
+  }
+
+  /** Show the whole map, centred, with a small margin. */
+  function fitView() {
+    const box = state.graphBox;
+    if (!box) return;
+    state.view = { cx: box.width / 2, cy: box.height / 2, scale: fitScale() };
+    state.viewMode = 'fit';
+    applyView();
+  }
+
+  /** Map a screen pixel to a point of the map, and return the pixel scale. */
+  function clientToView(clientX, clientY) {
+    const rect = el.graph.getBoundingClientRect();
+    const v = state.view;
+    return {
+      x: v.cx + (clientX - rect.left - rect.width / 2) / v.scale,
+      y: v.cy + (clientY - rect.top - rect.height / 2) / v.scale,
+      scale: v.scale
+    };
+  }
+
+  /** Change the zoom and keep the map point under the anchor in the same place. */
+  function zoomToAnchor(scale, anchor) {
+    if (!state.view) return;
+    const limits = zoomLimits();
+    const next = Math.min(limits.max, Math.max(limits.min, scale));
+    if (Math.abs(next - state.view.scale) < 0.0001) return;
+    const ratio = state.view.scale / next;
+    state.view.cx = anchor.x - (anchor.x - state.view.cx) * ratio;
+    state.view.cy = anchor.y - (anchor.y - state.view.cy) * ratio;
+    state.view.scale = next;
+    state.viewMode = 'free';
+    applyView();
+  }
+
+  /** Zoom by factor and keep the point under the cursor in place. */
+  function zoomAt(factor, clientX, clientY) {
+    if (!state.view) return;
+    zoomToAnchor(state.view.scale * factor, clientToView(clientX, clientY));
+  }
+
+  function zoomAtCenter(factor) {
+    if (!state.view) return;
+    const c = containerSize();
+    zoomAt(factor, c.left + c.w / 2, c.top + c.h / 2);
+  }
+
+  /** 100%: one map unit is one screen pixel, the same size as on a small map. */
+  function showActualSize() {
+    if (!state.view) return;
+    zoomToAnchor(1, { x: state.view.cx, y: state.view.cy });
+  }
+
+  /** Zoom buttons, mouse wheel, touch pinch, and drag to move the map. */
+  function bindMapControls() {
+    if (el.zoomIn) el.zoomIn.addEventListener('click', () => zoomAtCenter(ZOOM_STEP));
+    if (el.zoomOut) el.zoomOut.addEventListener('click', () => zoomAtCenter(1 / ZOOM_STEP));
+    if (el.zoom100) el.zoom100.addEventListener('click', showActualSize);
+    if (el.zoomFit) el.zoomFit.addEventListener('click', () => { if (state.graphBox) fitView(); });
+
+    el.graph.addEventListener('wheel', (event) => {
+      if (!state.view) return;
+      event.preventDefault();
+      const step = event.deltaMode === 1 ? 0.04 : 0.002;
+      zoomAt(Math.exp(-event.deltaY * step), event.clientX, event.clientY);
+    }, { passive: false });
+
+    // Every pointer that is down on the map: one moves the map, two pinch-zoom it.
+    const down = new Map();
+    let drag = null;
+    let pinch = null;
+    let moved = false;
+    let suppressClick = false;
+    let suppressTimer = null;
+
+    function startDrag(pointerId, x, y) {
+      drag = { id: pointerId, x, y, cx: state.view.cx, cy: state.view.cy };
+    }
+
+    el.graph.addEventListener('pointerdown', (event) => {
+      if (!state.view) return;
+      if (event.pointerType === 'mouse' && event.button !== 0) return;
+      if (down.size === 0) moved = false;
+      down.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (down.size === 1) {
+        startDrag(event.pointerId, event.clientX, event.clientY);
+      } else if (down.size === 2) {
+        const pts = [...down.values()];
+        const a = pts[0];
+        const b = pts[1];
+        const midX = (a.x + b.x) / 2;
+        const midY = (a.y + b.y) / 2;
+        pinch = {
+          dist: Math.hypot(a.x - b.x, a.y - b.y) || 1,
+          scale: state.view.scale,
+          anchor: clientToView(midX, midY)
+        };
+        drag = null;
+      }
+    });
+
+    el.graph.addEventListener('pointermove', (event) => {
+      if (!state.view || !down.has(event.pointerId)) return;
+      down.set(event.pointerId, { x: event.clientX, y: event.clientY });
+
+      if (pinch && down.size >= 2) {
+        const pts = [...down.values()];
+        const a = pts[0];
+        const b = pts[1];
+        const dist = Math.hypot(a.x - b.x, a.y - b.y) || 1;
+        const midX = (a.x + b.x) / 2;
+        const midY = (a.y + b.y) / 2;
+        if (!moved) {
+          moved = true;
+          el.graph.classList.add('panning');
+        }
+        const limits = zoomLimits();
+        const next = Math.min(limits.max, Math.max(limits.min, pinch.scale * dist / pinch.dist));
+        const c = containerSize();
+        state.view.scale = next;
+        state.view.cx = pinch.anchor.x - (midX - c.left - c.w / 2) / next;
+        state.view.cy = pinch.anchor.y - (midY - c.top - c.h / 2) / next;
+        state.viewMode = 'free';
+        applyView();
+        return;
+      }
+
+      if (!drag || drag.id !== event.pointerId) return;
+      const dx = event.clientX - drag.x;
+      const dy = event.clientY - drag.y;
+      if (!moved) {
+        if (Math.hypot(dx, dy) < 4) return;
+        moved = true;
+        el.graph.classList.add('panning');
+        try { el.graph.setPointerCapture(event.pointerId); } catch (err) { /* ignore */ }
+      }
+      const scale = state.view.scale;
+      state.view.cx = drag.cx - dx / scale;
+      state.view.cy = drag.cy - dy / scale;
+      state.viewMode = 'free';
+      applyView();
+    });
+
+    function endPointer(event) {
+      if (!down.has(event.pointerId)) return;
+      down.delete(event.pointerId);
+      if (drag && drag.id === event.pointerId) drag = null;
+      if (down.size < 2) pinch = null;
+      if (down.size === 1 && state.view) {
+        // One finger stays down after a pinch: keep moving the map with it.
+        const entry = [...down.entries()][0];
+        startDrag(entry[0], entry[1].x, entry[1].y);
+      }
+      if (down.size === 0) {
+        drag = null;
+        pinch = null;
+        el.graph.classList.remove('panning');
+        if (moved) {
+          // A drag or a pinch must not count as a click on a station under the pointer.
+          suppressClick = true;
+          window.clearTimeout(suppressTimer);
+          suppressTimer = window.setTimeout(() => { suppressClick = false; }, 0);
+        }
+        moved = false;
+      }
+    }
+    el.graph.addEventListener('pointerup', endPointer);
+    el.graph.addEventListener('pointercancel', endPointer);
+    el.graph.addEventListener('click', (event) => {
+      if (!suppressClick) return;
+      suppressClick = false;
+      event.stopPropagation();
+      event.preventDefault();
+    }, true);
+
+    let resizeTimer = null;
+    window.addEventListener('resize', () => {
+      if (!state.graphBox) return;
+      window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(() => {
+        if (!state.graphBox) return;
+        if (state.viewMode === 'fit') fitView();
+        else if (state.view) applyView();
+      }, 100);
+    });
   }
 
   function render() {
@@ -990,8 +1243,9 @@
     );
     const height = rowY[rowY.length - 1] + 95;
 
-    el.graph.setAttribute('viewBox', `0 0 ${width} ${height}`);
-    el.graph.setAttribute('style', 'width:100%;height:auto;display:block');
+    // The map is zoomed and moved with its viewBox; start from the whole map.
+    state.graphBox = { width, height };
+    state.view = null;
 
     const linkEls = [];
     const bpEls = [];
@@ -1186,6 +1440,8 @@
       const current = el.graphStatus.textContent;
       setStatus(`${current}${current ? ' · ' : ''}${notes.join(' · ')}`, false);
     }
+
+    fitView();
   }
 
   function partnerScore(pr, info) {
